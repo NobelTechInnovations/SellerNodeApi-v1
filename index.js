@@ -3,106 +3,87 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import multer from 'multer';
+import mongoose from 'mongoose';
 import logger from './src/middleware/logger.js';
 import errorHandler from './src/middleware/errorHandler.js';
 import connectDB from './src/config/db.js';
+import { startEvents, eventsStatus, stopEvents } from './src/events/index.js';
+import { startPayoutScheduler } from './src/services/payouts/payoutService.js';
+import { startSlaScheduler } from './src/services/orders/slaScheduler.js';
 
-// Import routes
-import attributeRoutes from './routes/v1/admin/attribute/attributeRoutes.js';
-import attributeOptionRoutes from './routes/v1/admin/attributeOption/attributeOptionRoutes.js';
-import authRoutes from './routes/v1/admin/auth/authRoutes.js';
-import categoryRoutes from './routes/v1/admin/category/categoryRoutes.js';
-import sellerRoutes from './routes/v1/admin/seller/sellerRoutes.js';
-import adminAnalyticsRoutes from './routes/v1/admin/analytics/analyticsRoutes.js';
-import sellerCategoryRoutes from './routes/v1/seller/product/categoryRoutes.js';
-import productRoutes from './routes/v1/seller/product/productRoutes.js';
-import userRoutes from './routes/v1/seller/user/userRoutes.js';
-import orderRoutes from './routes/v1/admin/order/orderRoutes.js';
-import sellerOrderRoutes from './routes/v1/seller/order/orderRoutes.js';
-import sellerPaymentRoutes from './routes/v1/seller/accounts/paymentRoutes.js';
-import sellerReturnRoutes from './routes/v1/seller/accounts/returnRoutes.js';
-import sellerDashboardRoutes from './routes/v1/seller/accounts/dashboardRoutes.js';
-import sellerSupportRoutes from './routes/v1/seller/support/supportRoutes.js';
-import sellerAccountRoutes from './routes/v1/seller/accounts/accountRoutes.js';
-import sellerAnalyticsRoutes from './routes/v1/seller/analytics/analyticsRoutes.js';
-import sellerBidRoutes from './routes/v1/seller/bids/bidRoutes.js';
-import basicApiRoutes from './routes/v1/admin/mobile/basicApiRoutes.js';
-// import { mobileRoutes } from './src/mobile/index.js';
-import { shopRoutes } from './src/shop/index.js';
+// seller-service — Oykloom seller + admin backend. Owns the SELLER database
+// (catalog source of truth, seller orders, payouts). Buyers are served by
+// buyer-service; drivers by delivery-service. They talk through Kafka.
+import adminModule from './src/modules/admin/index.js';   // /v1/admin  → admin panel
+import sellerModule from './src/modules/seller/index.js'; // /v1/seller → seller panel
+import partnerModule from './src/modules/partner/index.js'; // /v1/partner → partner apps (Oyklane)
+import { startPartnerWebhooks } from './src/modules/partner/webhooks.js';
+import { startListingReview } from './src/services/catalog/listingReview.js';
 
+const SERVICE = 'seller-service';
 const app = express();
 
-// CORS configuration
 app.use(cors());
-// app.use(cors({
-//   origin: "https://agoraseller.vercel.app",
-//   methods: ["GET", "POST", "PUT", "DELETE"],
-//   credentials: true,
-// }));
 
-// Configure multer for file uploads
 const upload = multer({
     storage: multer.memoryStorage(),
-    limits: {
-        fileSize: 5 * 1024 * 1024, // 5MB limit
-    }
+    limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-// Middleware
+// A partner batch carries up to 50 products (descriptions included): a larger body than other calls.
+app.use('/v1/partner/seller/products/batch', express.json({ limit: '4mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(logger);
-
-// Make multer upload available globally
 app.locals.upload = upload;
 
-// Connect to MongoDB
 connectDB();
+startEvents();
+startPayoutScheduler(); // seller payouts every day (PAYOUT_SCHEDULE=off to stop)
+startSlaScheduler(); // same-day orders not shipped within 24 hours are cancelled (SLA_SCHEDULE=off to stop)
+startPartnerWebhooks(); // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
+startListingReview(); // listings in review are checked automatically (LISTING_REVIEW=off to stop)
 
-// Mount routes
-// Admin routes
-app.use('/v1/admin/attribute', attributeRoutes);
-app.use('/v1/admin/attribute-option', attributeOptionRoutes);
-app.use('/v1/admin/auth', authRoutes);
-app.use('/v1/admin/category', categoryRoutes);
-app.use('/v1/admin/order', orderRoutes);
-app.use('/v1/admin/seller', sellerRoutes);
-app.use('/v1/admin/analytics', adminAnalyticsRoutes);
-app.use('/v1/admin/mobile', basicApiRoutes);
+app.use('/v1/admin', adminModule);
+app.use('/v1/seller', sellerModule);
+app.use('/v1/partner', partnerModule);
 
-// Seller routes
-app.use('/v1/seller/product', productRoutes);
-app.use('/v1/seller/user', userRoutes);
-app.use('/v1/seller/order', sellerOrderRoutes);
-app.use('/v1/seller/category', sellerCategoryRoutes);
-app.use('/v1/seller/payment', sellerPaymentRoutes);
-app.use('/v1/seller/return', sellerReturnRoutes);
-app.use('/v1/seller/dashboard', sellerDashboardRoutes);
-app.use('/v1/seller/support', sellerSupportRoutes);
-app.use('/v1/seller/accounts', sellerAccountRoutes);
-app.use('/v1/seller/analytics', sellerAnalyticsRoutes);
-app.use('/v1/seller/bids', sellerBidRoutes);
-
-// Mobile App routes
-app.use('/v1/shop', shopRoutes);
-
-// Base route
 app.get('/', (req, res) => {
-    res.send('Welcome to the Dynamic API');
+    res.json({ service: SERVICE, docs: 'docs/API_MAP.md' });
 });
 
-// Error handling middleware
+// Health check for the load balancer / gateway. 200 when the seller DB is
+// connected; Kafka problems are reported but don't fail the check, because
+// the service keeps working without Kafka (events wait in the outbox).
+app.get('/health', async (req, res) => {
+    const db = mongoose.connection.readyState === 1 ? 'up' : 'down';
+    res.status(db === 'up' ? 200 : 503).json({
+        status: db === 'up' ? 'ok' : 'degraded',
+        service: SERVICE,
+        db,
+        events: await eventsStatus(),
+    });
+});
+
 app.use(errorHandler);
 
-// Start the server
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-    console.log(`Server is running on:`);
-    console.log(`- Local: http://localhost:${PORT}`);
-    console.log(`- Health Check: http://localhost:${PORT}/health`);
-    console.log(`- Mobile Auth: http://localhost:${PORT}/v1/mobile/auth/request-otp`);
-    console.log('\nRegistered Routes:');
-    console.log('- Mobile Routes:', '/v1/mobile/*');
-    console.log('- Mobile Auth Routes:', '/v1/mobile/auth/*');
+const PORT = process.env.PORT || 5020;
+const server = app.listen(PORT, () => {
+    console.log(`${SERVICE} running on http://localhost:${PORT}`);
+    console.log('- Health:  /health');
+    console.log('- Admin:   /v1/admin/*   (admin panel)');
+    console.log('- Seller:  /v1/seller/*  (seller panel)');
 });
+
+async function shutdown(signal) {
+    console.log(`${SERVICE}: ${signal} received, shutting down`);
+    // A stuck Kafka or Redis close must not keep the process alive (Docker kills it after 10 s anyway).
+    setTimeout(() => process.exit(1), 8000).unref();
+    server.close();
+    await stopEvents();
+    await mongoose.disconnect().catch(() => {});
+    process.exit(0);
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

@@ -1,0 +1,64 @@
+import { TOPICS, EVENTS } from '@oykloom/events';
+import { bus } from './bus.js';
+import { startCatalogPublisher } from './catalogPublisher.js';
+import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
+import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
+import { storeBuyerAccount } from './customerEvents.js';
+
+let catalogPublisher = null;
+
+/** Starts everything event-related. Never throws: if Kafka is down the HTTP API still works. */
+export function startEvents() {
+    bus.start();
+    startAdsQualityJob(); // ad quality for the sponsored-listing auction (DB only)
+
+    if (String(process.env.CATALOG_CDC_ENABLED ?? 'true').toLowerCase() !== 'false') {
+        catalogPublisher = startCatalogPublisher();
+    }
+
+    bus.subscribe({
+        group: 'orders',
+        topics: [TOPICS.ORDERS],
+        handlers: {
+            [EVENTS.ORDER_PLACED]: createSellerOrder,
+            [EVENTS.DELIVERY_JOB_CREATED]: applyDeliveryEvent,
+            [EVENTS.DELIVERY_ASSIGNED]: applyDeliveryEvent,
+            [EVENTS.DELIVERY_PICKED_UP]: applyDeliveryEvent,
+            [EVENTS.DELIVERY_DELIVERED]: applyDeliveryEvent,
+            [EVENTS.ORDER_BUYER_CANCELLED]: applyBuyerCancel,
+            [EVENTS.RETURN_REQUESTED]: applyReturnRequest,
+        },
+    });
+
+    bus.subscribe({
+        group: 'analytics',
+        topics: [TOPICS.BEHAVIOR],
+        handlers: { [EVENTS.BEHAVIOR_TRACKED]: storeBehaviorEvent },
+    });
+
+    // Sponsored listings: buyer-service reports what it showed and what was
+    // clicked; this service charges the clicks (see services/ads/adsService.js).
+    bus.subscribe({
+        group: 'ads',
+        topics: [TOPICS.ADS],
+        handlers: {
+            [EVENTS.AD_IMPRESSIONS]: recordImpressions,
+            [EVENTS.AD_CLICKED]: recordClick,
+        },
+    });
+
+    // Buyer accounts for the admin panel's Buyers page.
+    bus.subscribe({
+        group: 'customers',
+        topics: [TOPICS.CUSTOMERS],
+        handlers: { [EVENTS.CUSTOMER_UPSERTED]: storeBuyerAccount },
+    });
+}
+
+export async function eventsStatus() {
+    return { ...(await bus.status()), catalogPublisher: catalogPublisher?.status() ?? 'disabled' };
+}
+
+export async function stopEvents() {
+    await Promise.allSettled([catalogPublisher?.stop(), bus.stop()]);
+}

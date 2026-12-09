@@ -1,36 +1,23 @@
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import dotenv from 'dotenv';
-import crypto from 'crypto';
+import { createMediaStore, mediaKey } from '@oykloom/events/storage';
 
 dotenv.config();
 
-const s3 = new S3Client({
-  region: process.env.AWS_REGION,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY,
-    secretAccessKey: process.env.AWS_SECRET_KEY,
-  },
-});
+/**
+ * Uploaded images go wherever MEDIA_STORAGE says: s3 (AWS or any S3-compatible
+ * store), azure (Blob) or local disk. See packages/events/src/storage.
+ */
+export const media = createMediaStore({ S3Client, PutObjectCommand, DeleteObjectCommand });
 
+/** Stores one in-memory file (multer memoryStorage) and returns its public URL. */
 export const uploadToS3 = async (file, folder = 'products') => {
   try {
-    const fileExtension = file.originalname.split('.').pop();
-    const fileName = `${folder}/${crypto.randomBytes(16).toString('hex')}.${fileExtension}`;
-
-    const command = new PutObjectCommand({
-      Bucket: process.env.AWS_S3_BUCKET_NAME,
-      Key: fileName,
-      Body: file.buffer,
-      ContentType: file.mimetype,
-      ACL: 'public-read'
-    });
-
-    await s3.send(command);
-    
-    return `https://${process.env.AWS_S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com/${fileName}`;
+    const { url } = await media.put({ key: mediaKey(folder, file.originalname), body: file.buffer, contentType: file.mimetype });
+    return url;
   } catch (error) {
-    throw new Error(`Failed to upload file to S3: ${error.message}`);
+    throw new Error(`Failed to store the file: ${error.message}`);
   }
 };
 
-export default s3;
+export default media;

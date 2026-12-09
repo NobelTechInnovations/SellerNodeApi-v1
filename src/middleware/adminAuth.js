@@ -1,50 +1,50 @@
-import { sendError } from '../utils/responseHandler.js';
 import jwt from 'jsonwebtoken';
+import { ADMIN_ROLES, READ_ONLY_ADMIN_ROLES } from '@oykloom/events';
 import Admin from '../models/admin/Admin.js';
+import { sendError } from '../utils/responseHandler.js';
 
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Staff login check for /v1/admin/*. The role is read from the database,
+ * so a role change or a disabled account takes effect on the next request.
+ * Read-only roles (support) may only use GET.
+ */
 const adminAuth = async (req, res, next) => {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return sendError(res, 'No token provided', null, 401);
+
+    let decoded;
     try {
-        // Get token from header
-        const authHeader = req.headers.authorization;
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            return sendError(res, 'No token provided', null, 401);
-        }
-
-        const token = authHeader.split(' ')[1];
-        if (!token) {
-            return sendError(res, 'No token provided', null, 401);
-        }
-
-        // Verify token
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (!decoded) {
-            return sendError(res, 'Invalid token', null, 401);
-        }
-
-        // Find admin by id
-        const admin = await Admin.findById(decoded.id).select('-password');
-        if (!admin) {
-            return sendError(res, 'Admin not found', null, 404);
-        }
-
-        // Check admin role
-        if (!['admin', 'manager'].includes(admin.role)) {
-            return sendError(res, 'Access denied. Admin privileges required.', null, 403);
-        }
-
-        // Set admin in request
-        req.admin = admin;
-        next();
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
     } catch (error) {
-        console.error('Admin auth middleware error:', error);
-        if (error.name === 'JsonWebTokenError') {
-            return sendError(res, 'Invalid token', null, 401);
+        return sendError(res, error.name === 'TokenExpiredError' ? 'Token expired' : 'Invalid token', null, 401);
+    }
+
+    try {
+        const admin = await Admin.findById(decoded.id).select('-password');
+        if (!admin || admin.active === false) {
+            return sendError(res, 'Staff account not found or disabled', null, 401);
         }
-        if (error.name === 'TokenExpiredError') {
-            return sendError(res, 'Token expired', null, 401);
+        if (!ADMIN_ROLES.includes(admin.role)) {
+            return sendError(res, 'Access denied. Staff login required.', null, 403);
         }
-        return sendError(res, 'Authentication failed', error.message, 500);
+        if (READ_ONLY_ADMIN_ROLES.includes(admin.role) && !READ_METHODS.has(req.method)) {
+            return sendError(res, 'Your role can view this but not change it.', null, 403);
+        }
+        req.admin = admin;
+        return next();
+    } catch (error) {
+        console.error('adminAuth:', error.message);
+        return sendError(res, 'Authentication failed', null, 500);
     }
 };
 
-export default adminAuth; 
+/** Use after adminAuth: only these roles may continue. */
+export const requireAdminRole = (...roles) => (req, res, next) =>
+    roles.includes(req.admin?.role)
+        ? next()
+        : sendError(res, 'Your role cannot do this.', null, 403);
+
+export default adminAuth;

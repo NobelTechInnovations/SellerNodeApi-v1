@@ -11,6 +11,13 @@ const sellerPaymentSchema = new Schema({
     default: 'pending'
   },
   order_amount: { type: Number, default: 0 }, // Amount earned from orders
+  // Marketplace fees taken from the order amount (packages/events policy.js)
+  commission: { type: Number, default: 0 },
+  platform_fees: { type: Number, default: 0 },
+  delivery_fees: { type: Number, default: 0 },
+  gst_on_fees: { type: Number, default: 0 },
+  marketplace_fees: { type: Number, default: 0 }, // all four together
+  charges: { type: Number, default: 0 }, // late-dispatch and cancellation charges
   ads_cost: { type: Number, default: 0 }, // Amount spent on ads
   referral_earnings: { type: Number, default: 0 }, // Earnings from referrals
   shipping_charges: { type: Number, default: 0 }, // Shipping charges for normal delivery
@@ -22,6 +29,8 @@ const sellerPaymentSchema = new Schema({
     product_id: { type: Schema.Types.ObjectId, ref: 'Product' },
     order_product_id: { type: Schema.Types.ObjectId, ref: 'OrderProduct' },
     amount: { type: Number, default: 0 },
+    fees: { type: Schema.Types.Mixed, default: null }, // this line's commission, platform, delivery and GST
+    net: { type: Number, default: null },
     status: { type: String },
     delivery_date: { type: Date },
     is_return: { type: Boolean, default: false },
@@ -29,11 +38,15 @@ const sellerPaymentSchema = new Schema({
     return_shipping_charge: { type: Number, default: 0 }
   }],
   description: { type: String },
+  // set on payouts the daily job created: which run made it
+  run_key: { type: String },
 }, { timestamps: true });
 
 // Create indexes for better query performance
 sellerPaymentSchema.index({ seller_id: 1, payment_date: -1 });
 sellerPaymentSchema.index({ 'orders.order_id': 1 });
 sellerPaymentSchema.index({ payout_status: 1 });
+// a seller gets at most one payout per automatic run
+sellerPaymentSchema.index({ seller_id: 1, run_key: 1 }, { unique: true, partialFilterExpression: { run_key: { $type: 'string' } } });
 
 export default mongoose.model('SellerPayment', sellerPaymentSchema); 

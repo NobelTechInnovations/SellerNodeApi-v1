@@ -33,10 +33,26 @@ const categorySchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Category'
   }],
+  // Grocery and similar roots: only same-day (nearby) offers may be shown or sold.
+  same_day_only: {
+    type: Boolean,
+    default: false
+  },
+  sort_order: {
+    type: Number,
+    default: 0
+  },
+  // Set by scripts/seedTaxonomy.js so a seeded tree can be told apart and removed.
+  seed_tag: {
+    type: String,
+    default: null
+  },
   createdAt: {
     type: Date,
     default: Date.now
   }
 });
+
+categorySchema.index({ parent: 1, sort_order: 1 });
 
 export default mongoose.model('Category', categorySchema);

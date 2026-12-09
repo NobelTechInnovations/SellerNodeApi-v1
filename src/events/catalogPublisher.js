@@ -1,0 +1,175 @@
+import mongoose from 'mongoose';
+import { EVENTS, CATALOG_COLLECTIONS, PUBLIC_FIELDS, createLease, sleep } from '@oykloom/events';
+import { bus, toEJSON } from './bus.js';
+
+/**
+ * Catalog change publisher (change-data-capture).
+ *
+ * The seller database is the source of truth for the catalog. Instead of
+ * every controller remembering to publish an event, this watches MongoDB's
+ * change stream for the catalog collections and turns every insert /
+ * update / delete — from any code path, script or manual edit — into a
+ * catalog.upsert / catalog.delete event (via the outbox, so nothing is
+ * lost if Kafka is down).
+ *
+ * First run: publishes a full snapshot, then streams changes from the
+ * moment the snapshot started (so nothing that changed during the
+ * snapshot is missed). Progress is saved in the `cdc_offsets` collection
+ * and resumed after restarts.
+ *
+ * Only one instance publishes at a time (lease), so running several
+ * seller-service instances behind the load balancer is safe.
+ */
+const OFFSET_ID = 'catalog-cdc';
+const RESUME_LOST_CODES = new Set([260, 280, 286]); // InvalidResumeToken, ChangeStreamFatalError, ChangeStreamHistoryLost
+
+function toPublic(collection, doc) {
+    const allowed = PUBLIC_FIELDS[collection];
+    if (!allowed) return doc;
+    return Object.fromEntries(Object.entries(doc).filter(([k]) => allowed.includes(k)));
+}
+
+export async function publishUpsert(collection, doc) {
+    await bus.publish(EVENTS.CATALOG_UPSERT, `${collection}:${doc._id}`, {
+        collection,
+        id: toEJSON(doc._id),
+        doc: toEJSON(toPublic(collection, doc)),
+    });
+}
+
+async function publishDelete(collection, id) {
+    await bus.publish(EVENTS.CATALOG_DELETE, `${collection}:${id}`, { collection, id: toEJSON(id) });
+}
+
+/** Publishes every catalog document. Returns the number published. */
+export async function publishSnapshot(db, { onProgress } = {}) {
+    let count = 0;
+    for (const collection of CATALOG_COLLECTIONS) {
+        for await (const doc of db.collection(collection).find({})) {
+            await publishUpsert(collection, doc);
+            count += 1;
+            if (onProgress && count % 500 === 0) onProgress(count);
+        }
+    }
+    return count;
+}
+
+export function startCatalogPublisher({ logger = console } = {}) {
+    const state = { mode: 'starting', leader: false, published: 0, snapshotDocs: 0, lastChangeAt: null, lastError: null };
+    let stopped = false;
+    let stream = null;
+    let renewTimer = null;
+
+    async function streamOnce(lease) {
+        const db = mongoose.connection.db;
+        const offsets = db.collection('cdc_offsets');
+        let offset = await offsets.findOne({ _id: OFFSET_ID });
+
+        if (!offset || offset.resnapshot) {
+            state.mode = 'snapshot';
+            // Remember the cluster time BEFORE reading, then stream from it:
+            // anything that changes while the snapshot runs is replayed after.
+            // Driver 6.x drops operationTime from a ping reply (Atlas, MongoDB 8). A read in a
+            // session records it on the session; `hello` also carries it.
+            const session = mongoose.connection.getClient().startSession();
+            let operationTime;
+            try {
+                await offsets.findOne({ _id: OFFSET_ID }, { session });
+                operationTime = session.operationTime;
+            } finally {
+                await session.endSession();
+            }
+            if (!operationTime) operationTime = (await db.admin().command({ hello: 1 })).operationTime;
+            if (!operationTime) throw new Error('MongoDB did not return a cluster time — change streams need a replica set (Atlas is one)');
+            logger.log('[catalog-cdc] publishing full catalog snapshot…');
+            state.snapshotDocs = await publishSnapshot(db, { onProgress: (n) => logger.log(`[catalog-cdc] snapshot: ${n} documents`) });
+            await offsets.updateOne(
+                { _id: OFFSET_ID },
+                { $set: { start_at: operationTime, token: null, resnapshot: false, snapshot_at: new Date(), snapshot_docs: state.snapshotDocs } },
+                { upsert: true },
+            );
+            logger.log(`[catalog-cdc] snapshot done: ${state.snapshotDocs} documents queued`);
+            offset = await offsets.findOne({ _id: OFFSET_ID });
+        }
+
+        const options = { fullDocument: 'updateLookup' };
+        if (offset.token) options.resumeAfter = offset.token;
+        else if (offset.start_at) options.startAtOperationTime = offset.start_at;
+
+        stream = db.watch([
+            { $match: { 'ns.coll': { $in: [...CATALOG_COLLECTIONS] }, operationType: { $in: ['insert', 'update', 'replace', 'delete'] } } },
+        ], options);
+        state.mode = 'streaming';
+        logger.log('[catalog-cdc] streaming catalog changes');
+
+        // Keep the lease while streaming; if another instance took it, stop.
+        renewTimer = setInterval(async () => {
+            try {
+                if (!(await lease.acquire())) {
+                    logger.warn('[catalog-cdc] lost leadership, stopping stream');
+                    await stream?.close();
+                }
+            } catch { /* transient — next tick retries */ }
+        }, 5000);
+        renewTimer.unref?.();
+
+        try {
+            for await (const change of stream) {
+                const collection = change.ns.coll;
+                if (change.operationType === 'delete') {
+                    await publishDelete(collection, change.documentKey._id);
+                } else if (change.fullDocument) {
+                    await publishUpsert(collection, change.fullDocument);
+                }
+                await offsets.updateOne({ _id: OFFSET_ID }, { $set: { token: change._id, updated_at: new Date() } });
+                state.published += 1;
+                state.lastChangeAt = new Date().toISOString();
+            }
+        } finally {
+            clearInterval(renewTimer);
+        }
+    }
+
+    async function loop() {
+        const lease = createLease(mongoose.connection, 'seller-service:catalog-cdc', { ttlMs: 20000 });
+        while (!stopped) {
+            try {
+                if (mongoose.connection.readyState !== 1) {
+                    state.mode = 'waiting-for-db';
+                    await sleep(2000);
+                    continue;
+                }
+                state.leader = await lease.acquire();
+                if (!state.leader) {
+                    state.mode = 'standby';
+                    await sleep(10000);
+                    continue;
+                }
+                await streamOnce(lease);
+            } catch (err) {
+                state.lastError = err?.message || String(err);
+                if (RESUME_LOST_CODES.has(err?.code)) {
+                    logger.warn(`[catalog-cdc] resume point lost (${state.lastError}); will re-publish a full snapshot`);
+                    await mongoose.connection.db.collection('cdc_offsets')
+                        .updateOne({ _id: OFFSET_ID }, { $set: { resnapshot: true } }, { upsert: true })
+                        .catch(() => {});
+                } else {
+                    logger.warn(`[catalog-cdc] ${state.lastError} — retrying in 5s`);
+                }
+                state.mode = 'retrying';
+                await sleep(5000);
+            }
+        }
+    }
+
+    loop();
+
+    return {
+        status: () => ({ ...state }),
+        async stop() {
+            stopped = true;
+            clearInterval(renewTimer);
+            await stream?.close().catch(() => {});
+        },
+    };
+}

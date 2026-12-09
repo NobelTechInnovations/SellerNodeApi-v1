@@ -1,0 +1,36 @@
+// Admin module — mounted at /v1/admin
+// Used by: admin-panel (its own domain). Auth: adminAuth (staff roles, see ADMIN_ROLES).
+import express from 'express';
+import attributeRoutes from './routes/attributeRoutes.js';
+import attributeOptionRoutes from './routes/attributeOptionRoutes.js';
+import authRoutes from './routes/authRoutes.js';
+import categoryRoutes from './routes/categoryRoutes.js';
+import orderRoutes from './routes/orderRoutes.js';
+import sellerRoutes from './routes/sellerRoutes.js';
+import analyticsRoutes from './routes/analyticsRoutes.js';
+import mobileRoutes from './routes/mobileRoutes.js';
+import staffRoutes from './routes/staffRoutes.js';
+import buyerRoutes from './routes/buyerRoutes.js';
+import settingsRoutes from './routes/settingsRoutes.js';
+import adminAuth from '../../middleware/adminAuth.js';
+import { getOverview } from './controllers/overviewController.js';
+import { productRoutes, customerRoutes } from './routes/catalogRoutes.js';
+
+const router = express.Router();
+
+router.use('/attribute', attributeRoutes);
+router.use('/attribute-option', attributeOptionRoutes);
+router.use('/auth', authRoutes);
+router.use('/category', categoryRoutes);
+router.use('/order', orderRoutes);
+router.use('/seller', sellerRoutes);
+router.use('/analytics', analyticsRoutes);
+router.use('/mobile', mobileRoutes);
+router.use('/products', productRoutes);
+router.use('/customers', customerRoutes);
+router.use('/staff', staffRoutes);
+router.use('/buyers', buyerRoutes);
+router.use('/settings', settingsRoutes);
+router.get('/overview', adminAuth, getOverview);
+
+export default router;

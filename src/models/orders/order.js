@@ -28,7 +28,8 @@ const OrderSchema = new Schema({
       'failed',
       'rejected',
       'cod_pending_verification',
-      'cod_confirmed'
+      'cod_confirmed',
+      'return_rejected'
     ],
     default: 'pending',
   },
@@ -42,6 +43,10 @@ const OrderSchema = new Schema({
   // exactly one seller (a cart spanning N sellers creates N separate Order
   // documents). Not `required` so pre-existing order docs stay valid.
   seller_id: { type: Schema.Types.ObjectId, ref: 'User' },
+  // Set by buyer-service at checkout. same_day: the buyer is inside this
+  // seller's ServiceableZone (local driver). standard: outside it (Oykloom
+  // global delivery). Missing on older orders, which count as same_day.
+  delivery_type: { type: String, enum: ['same_day', 'standard'], index: true },
   // Shared across all sibling orders created from one checkout, so a buyer
   // can see "these were placed together" even though each order is fully
   // independent (own status, own totals, own fulfillment).
@@ -56,6 +61,27 @@ const OrderSchema = new Schema({
   shipping: { type: Number, default: 0 },
   refund: { type: Number, default: 0 },
   extra: { type: Schema.Types.Mixed, default: {} },
+  // Marketplace fees for this order, fixed when it was placed (packages/events policy.js).
+  fees: { type: Schema.Types.Mixed, default: null },
+  // Same-day: pack and hand over by dispatch_by (SLA); not done by auto_cancel_at → cancelled.
+  dispatch_by: { type: Date, default: null },
+  auto_cancel_at: { type: Date, default: null, index: true },
+  dispatched_at: { type: Date, default: null },
+  // Standard: the courier and tracking number the seller entered when shipping.
+  tracking: {
+    courier: String,
+    tracking_id: String,
+    url: String,
+    at: Date,
+  },
+  delivered_at: { type: Date, default: null },
+  cancellation: {
+    by: String, // buyer | seller | system | admin
+    reason: String,
+    at: Date,
+  },
+  // What the buyer asked to return, and the seller's decision.
+  return_request: { type: Schema.Types.Mixed, default: null },
   // @deprecated — only ever points at the FIRST line item of the order.
   // Kept for backward compat with existing reverse-lookups in
   // paymentController/returnController/dashboardController. Use

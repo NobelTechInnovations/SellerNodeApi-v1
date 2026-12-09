@@ -1,5 +1,19 @@
-# Ignore environment variables file
-.env
+# dependencies
+node_modules/
 
-# Ignore node_modules directory
-/node_modules
+# secrets: real values live only in the .env file on each machine
+.env
+.env.*
+!.env.example
+
+# runtime data
+/uploads/
+/media/
+*.log
+
+# OS, editor, tests
+.DS_Store
+.idea/
+.vscode/
+coverage/
+.tmp/

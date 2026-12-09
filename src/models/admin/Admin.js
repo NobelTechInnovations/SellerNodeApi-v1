@@ -21,11 +21,16 @@ const adminSchema = new mongoose.Schema({
         required: [true, 'Password is required'],
         minlength: 8
     },
+    // super_admin = owner. See ADMIN_ROLES in @oykloom/events.
     role: {
         type: String,
-        enum: ['admin', 'support','manager'],
+        enum: ['super_admin', 'admin', 'support', 'manager'],
         default: 'manager'
     },
+    // false = cannot log in; kept instead of deleting so history stays readable
+    active: { type: Boolean, default: true },
+    last_login_at: { type: Date },
+    created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin' },
 
 }, { timestamps: true });
 

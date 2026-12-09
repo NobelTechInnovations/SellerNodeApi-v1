@@ -1,0 +1,190 @@
+import User from '../../../models/users/user.js';
+import { createOtpLogin } from '@oykloom/events/fast';
+import SellerWarehouses from '../../../models/users/sellerWarehouse.js';
+import SellerBankDetails from '../../../models/users/sellerBankDetails.js';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
+import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
+import { upsertSellerZone } from '../../../services/serviceableZoneService.js';
+
+// Login OTPs live in Redis (memory fallback), not in MongoDB; sent on WhatsApp when configured.
+const otpLogin = createOtpLogin({ prefix: 'seller', digits: 4 });
+
+const JWT_SECRET = process.env.JWT_SECRET;
+
+// REGISTER
+export const register = async (req, res) => {
+  try {
+    const { name, email, phone, password } = req.body;
+    const user = await User.findOneAndUpdate(
+      { phone }, // find by phone number
+      {
+        name,
+        email,
+        password,
+        status: 'in-review',
+        profile_complete: false,
+      },
+      { new: true } // return the updated document
+    );
+
+    return sendSuccess(res,'User registered successfully !',{
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      status: user.status,
+      profile_complete: user.profile_complete,
+      created_at: user.createdAt,
+      updated_at: user.updatedAt,
+    },201);
+    
+  } catch (error) {
+    return sendError(res,error.message,{},400);
+  }
+};
+
+// LOGIN
+export const login = async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    const user = await User.findOne({ email, deleted_at: null }).select('+password');
+    if (!user) {
+      return sendError(res,'Invalid credentials',{},401);
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      return sendError(res,'Invalid credentials',{},401);
+    }
+
+    const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1d' });
+    
+    return sendSuccess(res,'Login successful !',{
+        token : token,
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        status: user.status,
+        profile_complete: user.profile_complete,
+        created_at: user.createdAt,
+        updated_at: user.updatedAt,
+    },201);
+  } catch (error) {
+    return sendError(res,error.message,{},401);
+  }
+};
+
+// OTP genrate
+export const otpGenrate = async (req, res) => {
+  try {
+    const r = await otpLogin.request(req.body?.phone);
+    return sendSuccess(res, r.channel === 'whatsapp' ? 'OTP sent on WhatsApp' : 'OTP created', {
+      ...(r.code ? { otp: r.code } : {}),
+      channel: r.channel,
+      expires_in: r.expiresIn,
+      created_at: new Date(),
+    });
+  } catch (error) {
+    return sendError(res, error.statusCode === 400 ? error.message : 'Could not create an OTP. Try again.', {}, error.statusCode || 503);
+  }
+};
+
+// OTP verify
+export const verifyOtp = async (req, res) => {
+  try {
+    const { phone, otp } = req.body;
+    const check = await otpLogin.verify(phone, otp);
+    if (!check.ok) return sendError(res, check.message, {}, check.status);
+
+    //Check user
+    let  user = await User.findOne({ phone, deleted_at: null });
+    // 3a. If user doesn't exist, create new user and return isNewUser = true
+    if (!user) {
+      user = new User({ phone });
+      await user.save();
+
+      const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
+
+      return sendSuccess(res, 'OTP verified, new user created', {
+        token,
+        isNewUser: true
+      },201);
+    }
+
+    const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1d' });
+    
+    // 4. Respond
+    return sendSuccess(res, 'OTP verified successfully !', {
+
+      "user" : {
+        "id" : user._id,
+        "phone" : user.phone,
+        "name" : user.name ? user.name : user.phone,
+      },
+      "isNewUser" : false,
+      "token" : token,
+      
+    },201);
+    
+  } catch (error) {
+    return sendError(res,'Server error during OTP verification',error.message,400);
+  }
+};
+
+//Seller Warehouse Details
+export const sellerWarehouse = async (req, res) => {
+  try {
+    req.body.seller_id = req.user._id;
+    const warehouse = await SellerWarehouses.create(req.body);
+    return sendSuccess(res, 'Seller warehouse details saved successfully!', {
+      warehouse,
+    });
+  } catch (err) {
+    return sendError(res, 'Failed to save seller warehouse details', err.message, 400);
+  }
+};
+
+// Create bank details
+export const sellerBankDetails = async (req, res) => {
+  try {
+      req.body.seller_id = req.user._id;
+      const bankDetails = await SellerBankDetails.create(req.body);
+
+      // Get business details
+      const businessDetails = await SellerBusinessDetails.findOne({ seller_id: req.user._id });
+      if (!businessDetails || !businessDetails.business_address || !businessDetails.pincode) {
+          return sendSuccess(res, 'Bank details added successfully, but business address not found', { bankDetails });
+      }
+
+      // Create or update the same-day delivery area around the store. The
+      // seller picks the radius (bounded to the platform's 20-50 km; older
+      // clients that don't send one get 20 km). No zone is written without a
+      // real store location.
+      const zoneResult = await upsertSellerZone(req.user._id, { radiusKm: req.body.radius_km });
+      if (!zoneResult.ok) {
+          return sendSuccess(res, `Bank details added successfully, but the delivery area was not set: ${zoneResult.error}`, { bankDetails });
+      }
+      const serviceableZone = zoneResult.zone;
+
+      return sendSuccess(res, 'Bank details and serviceable zone added successfully', { 
+          bankDetails,
+          serviceableZone 
+      });
+  } catch (err) {
+      return sendError(res, 'Failed to add bank details', err.message, 400);
+  }
+};
+
+export const businessDetails = async (req, res) => {
+  try {
+      req.body.seller_id = req.user._id;
+      const businessDetails = await SellerBusinessDetails.create(req.body);
+      return sendSuccess(res, 'Business details added successfully', { businessDetails });
+  } catch (err) {
+      return sendError(res, 'Failed to add Business details', err.message, 400);
+  }
+};
+

@@ -1,0 +1,241 @@
+/**
+ * Automatic listing review and "Write with AI", against an in-memory MongoDB.
+ * The AI provider is a stub (no network, no real key).
+ * Run: cd services/seller-service && MONGOMS_VERSION=7.0.14 node --test src/tests/listing-review.test.mjs
+ * (mongodb-memory-server comes from tests/e2e/node_modules.)
+ */
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import mongoose from 'mongoose';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const requireE2e = createRequire(path.resolve(here, '../../../../tests/e2e/package.json'));
+const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
+
+process.env.JWT_SECRET = 'test-secret-only-for-this-test';
+process.env.NODE_ENV = 'test';
+
+const review = await import('../services/catalog/listingReview.js');
+const ai = await import('../services/ai/ai.js');
+const { writeProductCopy } = await import('../services/ai/productCopy.js');
+const { default: Product } = await import('../models/products/product.js');
+const { default: ProductDescription } = await import('../models/products/productDescription.js');
+const { default: ProductImage } = await import('../models/products/productImage.js');
+const { default: ProductMeta } = await import('../models/products/productMeta.js');
+const { default: ProductPrice } = await import('../models/products/productPrice.js');
+const { default: ProductSellerSKU } = await import('../models/products/productSellerSku.js');
+const { default: Category } = await import('../models/products/category.js');
+const { default: Attribute } = await import('../models/products/attribute.js');
+const { default: AttributeOption } = await import('../models/products/attributeOption.js');
+const { default: CategoryAttribute } = await import('../models/products/categoryAttribute.js');
+const { default: User } = await import('../models/users/user.js');
+const { default: ListingCheck } = await import('../models/products/listingCheck.js');
+const { default: AiSetting } = await import('../models/settings/aiSetting.js');
+
+const quiet = { log() {}, warn() {} };
+let mongo, seller, leaf, fabric, cotton;
+let calls = [];
+let answer = () => ({ ok: true, problems: [] });
+const realFetch = globalThis.fetch;
+
+// The provider stub: records each request and answers like the Messages API (with a thinking block first).
+function stubClaude() {
+    globalThis.fetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        calls.push({ url, headers: init.headers, body });
+        const out = answer(body);
+        if (out instanceof Error) return new Response(JSON.stringify({ error: { message: out.message } }), { status: 529 });
+        return new Response(JSON.stringify({
+            stop_reason: 'end_turn',
+            content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(out) }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+}
+
+let n = 0;
+async function makeProduct({ title = 'Block print cotton tee, size M', description = 'Soft cotton tee for everyday wear.', status = 'in-review', attributes = [{ name: 'Fabric', value: 'Cotton' }], mrp = 999, selling = 499, images = ['https://img.example/a.jpg'] } = {}) {
+    n += 1;
+    const p = await Product.create({ category_id: leaf._id, status, slug: `tee-${n}`, slug_hash: `h${n}`, brand: 'Indigo Co' });
+    await ProductDescription.create({ product_id: p.product_id, title, description, language: 'en' });
+    await ProductImage.create({ product_id: p.product_id, thumbnail_image: images[0] || null, gallery_images: images.slice(1) });
+    await ProductMeta.create({ product_id: p.product_id, stock: 5, attributes: attributes.map((a) => ({ attributeId: fabric._id, name: a.name, value: a.value, optionId: cotton._id })) });
+    await ProductPrice.create({ product_id: p.product_id, mrp, selling_price: selling });
+    await ProductSellerSKU.create({ product_id: p.product_id, product: p._id, seller_id: seller._id });
+    return p.product_id;
+}
+const statusOf = async (id) => (await Product.findOne({ product_id: id }).lean()).status;
+const checkOf = (id) => ListingCheck.findOne({ product_id: id }).lean();
+const settle = () => new Promise((r) => setTimeout(r, 300)); // lets a background AI check finish
+
+before(async () => {
+    mongo = await MongoMemoryServer.create();
+    await mongoose.connect(mongo.getUri());
+    // Build every index first: a build racing a test write can stall it (production has its indexes).
+    await Promise.all(mongoose.modelNames().map((name) => mongoose.model(name).init()));
+    seller = await User.create({ phone: '9990002222', name: 'Indigo Co', status: 'active' });
+    const root = await Category.create({ name: 'Clothing', slug: 'clothing' });
+    leaf = await Category.create({ name: 'T-shirts', slug: 't-shirts', parent: root._id, ancestors: [root._id] });
+    fabric = await Attribute.create({ name: 'Fabric' });
+    cotton = await AttributeOption.create({ name: 'Cotton', value: 'Cotton', attributeId: fabric._id });
+    await AttributeOption.create({ name: 'Linen', value: 'Linen', attributeId: fabric._id });
+    await CategoryAttribute.create({ category_id: leaf._id, attribute_id: fabric._id, is_required: true });
+});
+
+after(async () => {
+    globalThis.fetch = realFetch;
+    await mongoose.disconnect();
+    await mongo?.stop();
+});
+
+beforeEach(async () => {
+    globalThis.fetch = realFetch;
+    calls = [];
+    answer = () => ({ ok: true, problems: [] });
+    await AiSetting.deleteMany({});
+    await ai.saveAiSettings({ provider: 'anthropic', clear_key: true }); // resets the cached settings: no key = no AI
+});
+
+test('rules: a complete listing goes live without AI; broken rules go back with reasons', async () => {
+    const good = await makeProduct();
+    assert.equal((await review.reviewListing(good, { logger: quiet })).status, 'published');
+    assert.equal((await checkOf(good)).ai, 'off');
+
+    const bad = await makeProduct({ title: 'Tee', description: 'Mail me at shop@example.com. First copy of a famous brand.', attributes: [], images: [], selling: 1200 });
+    const out = await review.reviewListing(bad, { logger: quiet });
+    assert.equal(out.status, 'varification_failed');
+    const reasons = (await checkOf(bad)).reasons.join(' | ');
+    for (const part of ['title longer', 'photo', 'more than the MRP', 'Fill in Fabric', 'email addresses', 'genuine products']) {
+        assert.ok(reasons.includes(part), `expected "${part}" in: ${reasons}`);
+    }
+    assert.deepEqual(review.sellerView('varification_failed', await checkOf(bad)).reasons.length, 6);
+});
+
+test('AI: background check after a save, Claude request shape, flags held for staff without a second call', async () => {
+    stubClaude();
+    await ai.saveAiSettings({ provider: 'anthropic', model: 'claude-opus-5-5', key: 'sk-ant-test-key-not-real-0000000000' });
+
+    const id = await makeProduct();
+    const first = await review.reviewAfterSave(id, quiet);
+    assert.equal(first.status, 'in-review', 'the save answers before the AI');
+    assert.equal(first.check.result, 'waiting');
+    await settle();
+    assert.equal(await statusOf(id), 'published');
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    assert.equal(call.url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(call.headers['x-api-key'], 'sk-ant-test-key-not-real-0000000000');
+    assert.equal(call.headers['anthropic-version'], '2026-10-21');
+    assert.equal(call.headers['anthropic-beta'], 'server-side-fallback-2026-07-01');
+    assert.equal(call.body.model, 'claude-opus-5-5');
+    assert.equal(call.body.fallbacks, 'default');
+    assert.equal(call.body.output_config.effort, 'low');
+    assert.equal(call.body.output_config.format.type, 'json_schema');
+    assert.equal(call.body.temperature, undefined, 'no sampling parameters');
+    assert.match(call.body.messages[0].content, /Title: Block print cotton tee/);
+
+    answer = () => ({ ok: false, problems: ['Looks like a counterfeit of a luxury brand.'] });
+    const flagged = await makeProduct({ title: 'Designer bag, inspired by a famous label' });
+    await review.reviewListing(flagged, { logger: quiet });
+    assert.equal(await statusOf(flagged), 'in-review');
+    let c = await checkOf(flagged);
+    assert.equal(c.hold, 'ai');
+    assert.deepEqual(c.flags, ['Looks like a counterfeit of a luxury brand.']);
+    assert.equal(review.sellerView('in-review', c).message, 'Oykloom’s team is taking a closer look at this listing.');
+
+    // Unchanged content (a stock sync bumps updatedAt): no second AI call.
+    const before = calls.length;
+    await Product.updateOne({ product_id: flagged }, { updatedAt: new Date(Date.now() + 1000) });
+    assert.equal(await review.reviewDue({ logger: quiet }), 1);
+    assert.equal(calls.length, before);
+    c = await checkOf(flagged);
+    assert.equal(c.ai, 'flagged');
+});
+
+test('AI down: tried 3 times, then the rules decide', async () => {
+    stubClaude();
+    answer = () => new Error('overloaded');
+    await ai.saveAiSettings({ provider: 'anthropic', key: 'sk-ant-test-key-not-real-0000000000' });
+    const id = await makeProduct();
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal((await checkOf(id)).result, 'waiting');
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal((await checkOf(id)).ai_tries, 2);
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'published');
+    assert.equal((await checkOf(id)).ai, 'error');
+    assert.equal(calls.length, 3);
+});
+
+test('staff: a rejection stands until the seller changes the listing', async () => {
+    const id = await makeProduct({ status: 'published' });
+    await Product.updateOne({ product_id: id }, { status: 'varification_failed' });
+    await review.recordStaffDecision(id, 'varification_failed', { note: 'Use a photo of the actual product.' });
+
+    await Product.updateOne({ product_id: id }, { status: 'in-review', updatedAt: new Date(Date.now() + 1000) }); // sent again, unchanged
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'varification_failed');
+    assert.deepEqual(review.sellerView('varification_failed', await checkOf(id)).reasons, ['Use a photo of the actual product.']);
+
+    await ProductImage.updateOne({ product_id: id }, { thumbnail_image: 'https://img.example/real.jpg' });
+    await Product.updateOne({ product_id: id }, { status: 'in-review', updatedAt: new Date(Date.now() + 2000) });
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'published', 'changed, it is checked afresh');
+});
+
+test('a product changed during the check is not overwritten', async () => {
+    const id = await makeProduct();
+    const p = await Product.findOne({ product_id: id }).lean();
+    // Simulate an edit landing between the read and the write.
+    const realUpdate = Product.updateOne.bind(Product);
+    Product.updateOne = async (filter, ...rest) => {
+        if (filter?.status === 'in-review' && filter?.updatedAt) await realUpdate({ _id: p._id }, { updatedAt: new Date(Date.now() + 5000) }, { timestamps: false });
+        return realUpdate(filter, ...rest);
+    };
+    try {
+        const out = await review.reviewListing(id, { logger: quiet });
+        assert.equal(out.stale, true);
+    } finally {
+        Product.updateOne = realUpdate;
+    }
+    assert.equal(await statusOf(id), 'in-review');
+    assert.equal(await checkOf(id), null);
+    assert.equal(await review.reviewDue({ logger: quiet }), 1, 'the next run checks the new version');
+    assert.equal(await statusOf(id), 'published');
+});
+
+test('Write with AI: copy, keywords and details matched to the category options', async () => {
+    stubClaude();
+    await ai.saveAiSettings({ provider: 'anthropic', key: 'sk-ant-test-key-not-real-0000000000' });
+    answer = () => ({
+        title: '  **Indigo Co Block Print Cotton T-Shirt, Size M**  ',
+        description: 'A soft tee.\n\n- Pure cotton\n- Hand block print',
+        meta_title: 'Indigo Co Block Print Cotton T-Shirt',
+        meta_description: 'Hand block printed cotton t-shirt from Indigo Co.',
+        keywords: ['Cotton T-Shirt', 'block print', 'cotton t-shirt', '#printed tee'],
+        attributes: [{ name: 'fabric', value: 'cotton' }, { name: 'Sleeve', value: 'Short' }, { name: 'Fabric', value: 'Silk' }],
+    });
+    const out = await writeProductCopy(String(seller._id), { title: 'block print tee', brand: 'Indigo Co', category_id: String(leaf._id) });
+    assert.equal(out.title, 'Indigo Co Block Print Cotton T-Shirt, Size M');
+    assert.equal(out.description, 'A soft tee.\n\n• Pure cotton\n• Hand block print');
+    assert.deepEqual(out.keywords, ['cotton t-shirt', 'block print', 'printed tee']);
+    assert.deepEqual(out.attributes, [{ attribute_id: String(fabric._id), name: 'Fabric', value: 'Cotton', option_id: String(cotton._id) }]);
+    assert.match(calls[0].body.messages[0].content, /Fabric \(required\): one of Cotton \| Linen/);
+
+    await assert.rejects(writeProductCopy(String(seller._id), { title: '', description: '' }), /product name/);
+    await ai.saveAiSettings({ provider: 'anthropic', key: '', clear_key: true });
+    await assert.rejects(writeProductCopy(String(seller._id), { title: 'tee' }), /isn’t switched on/);
+});
+
+test('settings: the key is sealed and never shown', async () => {
+    const view = await ai.saveAiSettings({ provider: 'nvidia', model: 'nvidia/nemotron-3-ultra-550b-a55b', key: 'nvapi-test-key-not-real-000000000000' });
+    assert.equal(view.has_key, true);
+    assert.equal(view.key_works, true);
+    assert.ok(!JSON.stringify(view).includes('nvapi-test'));
+    const doc = await AiSetting.findById('ai').lean();
+    assert.ok(!doc.key_sealed.includes('nvapi-test'));
+    await assert.rejects(ai.saveAiSettings({ provider: 'anthropic', key: 'nvapi-test-key-not-real-000000000000' }), /NVIDIA key/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'anthropic', model: 'gpt-4' }), /Choose one of/);
+});

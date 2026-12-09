@@ -1,0 +1,282 @@
+import mongoose from 'mongoose';
+import { createLease, sleep } from '@oykloom/events';
+import Order from '../../models/orders/order.js';
+import OrderProduct from '../../models/orders/orderProduct.js';
+import SellerPayment from '../../models/earn/sellerPayment.js';
+import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
+import AdClick from '../../models/ads/adClick.js';
+import SellerCharge from '../../models/earn/sellerCharge.js';
+import { getPolicy } from '@oykloom/events';
+
+export const RETURN_FEE = getPolicy().returnPickupFee; // ₹ return pickup per returned item, taken from the payout
+export const PAYABLE = ['delivered', 'shipped'];
+const RETURNED = ['returned', 'refunded'];
+const IST = 330 * 60 * 1000;
+const money = (v) => Number(v) || 0;
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const EMPTY = { net_amount: 0, order_amount: 0, marketplace_fees: 0, charges: 0, ads_cost: 0, shipping_charges: 0, return_shipping_charges: 0, order_count: 0, return_count: 0 };
+
+// A line's marketplace fees (fixed when the order was placed); lines from before fees existed have none.
+const feesOf = (line) => {
+    const f = line.fees || {};
+    return { commission: money(f.commission), platform_fee: money(f.platform_fee), delivery_fee: money(f.delivery_fee), gst: money(f.gst), fees: money(f.fees) };
+};
+
+/**
+ * Creates the seller's next payout from order lines no earlier payout has
+ * settled:
+ *   - a delivered (or shipped) line not paid yet is paid, less its marketplace
+ *     fees (commission, platform fee, delivery fee and GST on them);
+ *   - a returned line is settled once: if an earlier payout paid it, what was
+ *     paid is taken back except the commission and platform fee (refunded to
+ *     the seller); the delivery fee stays, and the return pickup fee applies;
+ *   - late-dispatch and cancellation charges not billed yet are deducted,
+ *     oldest first, as far as this payout covers them (like ads);
+ *   - charged sponsored-listing clicks not billed yet are deducted as ads_cost,
+ *     oldest first, as far as this payout covers them (the payout never goes
+ *     negative because of ads; the rest waits for the next payout).
+ *
+ * One calculation per seller at a time (a lease), so the daily job and an
+ * admin's manual run can never pay the same line twice. runKey marks an
+ * automatic run: a seller gets at most one payout per run.
+ *
+ * Returns { busy: true } | { created: false, data } | { created: true, payment, data }.
+ */
+export async function calculatePayout(sellerId, { runKey = null } = {}) {
+    const sid = new mongoose.Types.ObjectId(String(sellerId));
+    const lock = createLease(mongoose.connection, `seller-service:payout:${sid}`, { ttlMs: 5 * 60 * 1000 });
+    if (!(await lock.acquire())) return { busy: true };
+    try {
+        if (runKey && await SellerPayment.exists({ seller_id: sid, run_key: runKey })) return { created: false, data: EMPTY };
+
+        // What earlier payouts already settled, per order line.
+        const earlier = await SellerPayment.find({ seller_id: sid }, { orders: 1 }).lean();
+        const paidLines = new Set();
+        const settledReturns = new Set();
+        for (const p of earlier) {
+            for (const l of p.orders || []) {
+                const id = l.order_product_id && String(l.order_product_id);
+                if (!id || l.status === 'return_shipping_charge') continue;
+                if (l.is_return) settledReturns.add(id);
+                else paidLines.add(id);
+            }
+        }
+
+        const lines = await OrderProduct.find({ sellerId: sid, _id: { $nin: [...settledReturns] } }).lean();
+        const orders = await Order.find(
+            { _id: { $in: [...new Set(lines.map((l) => String(l.order_id)).filter((x) => mongoose.isValidObjectId(x)))] } },
+            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1 },
+        ).lean();
+        const orderOf = new Map(orders.map((o) => [String(o._id), o]));
+
+        let orderAmount = 0;
+        const feeTotals = { commission: 0, platform_fee: 0, delivery_fee: 0, gst: 0, fees: 0 };
+        let shipping = 0;
+        let returnFees = 0;
+        let sales = 0;
+        let returns = 0;
+        const entries = [];
+        for (const line of lines) {
+            const id = String(line._id);
+            const order = orderOf.get(String(line.order_id));
+            if (!order) continue;
+            const amount = money(line.total);
+            // OrderProduct.productId is the product's business key; the payout line wants the Product _id
+            const productRef = mongoose.isValidObjectId(line.productId) ? line.productId : undefined;
+
+            const f = feesOf(line);
+            if (PAYABLE.includes(order.status) && !paidLines.has(id)) {
+                orderAmount += amount;
+                for (const k of Object.keys(feeTotals)) feeTotals[k] = round2(feeTotals[k] + f[k]);
+                shipping += money(line.shipping);
+                sales += 1;
+                entries.push({
+                    order_id: order._id, product_id: productRef, order_product_id: line._id, amount,
+                    fees: f, net: round2(amount - f.fees),
+                    status: order.status, delivery_date: order.updatedAt || order.createdAt, is_return: false,
+                });
+            } else if (RETURNED.includes(order.status)) {
+                // On a return the seller keeps nothing of the sale and gets the
+                // commission and platform fee (with their GST) back; the delivery
+                // fee and its GST stay with Oykloom (the parcel was delivered).
+                // Paid earlier: take back what was paid plus the kept fees.
+                // Not paid yet: take back only the kept fees.
+                const refundedFees = round2((f.commission + f.platform_fee) * (1 + getPolicy().gstRate));
+                const keptFees = Math.max(0, round2(f.fees - refundedFees));
+                const takeBack = round2((paidLines.has(id) ? amount - f.fees : 0) + keptFees);
+                orderAmount -= takeBack;
+                returnFees += RETURN_FEE;
+                returns += 1;
+                entries.push({
+                    order_id: order._id, product_id: productRef, order_product_id: line._id, amount: -takeBack,
+                    status: 'returned', delivery_date: order.createdAt, is_return: true,
+                    return_date: order.updatedAt || order.createdAt, return_shipping_charge: RETURN_FEE,
+                });
+            }
+        }
+
+        if (!entries.length) return { created: false, data: EMPTY };
+
+        const afterFees = round2(orderAmount - feeTotals.fees + shipping - returnFees);
+        // Late-dispatch and cancellation charges, oldest first, as far as this payout covers them.
+        const unbilledCharges = await SellerCharge.find({ seller_id: sid, billed_payment_id: null, total: { $gt: 0 } }, { total: 1 })
+            .sort({ createdAt: 1 }).lean();
+        let chargesTotal = 0;
+        const billedCharges = [];
+        for (const c of unbilledCharges) {
+            if (round2(chargesTotal + c.total) > afterFees) break;
+            chargesTotal = round2(chargesTotal + c.total);
+            billedCharges.push(c._id);
+        }
+        const beforeAds = round2(afterFees - chargesTotal);
+        const unbilled = await AdClick.find(
+            { seller_id: sid, charge: { $gt: 0 }, billed_payment_id: null },
+            { charge: 1 },
+        ).sort({ clicked_at: 1 }).lean();
+        let adsCost = 0;
+        const billed = [];
+        for (const c of unbilled) {
+            if (round2(adsCost + c.charge) > beforeAds) break;
+            adsCost = round2(adsCost + c.charge);
+            billed.push(c._id);
+        }
+        const netAmount = round2(beforeAds - adsCost);
+
+        let payment;
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                [payment] = await SellerPayment.create([{
+                    seller_id: sid,
+                    payment_date: new Date(),
+                    payout_status: 'pending',
+                    order_amount: round2(orderAmount),
+                    commission: feeTotals.commission,
+                    platform_fees: feeTotals.platform_fee,
+                    delivery_fees: feeTotals.delivery_fee,
+                    gst_on_fees: feeTotals.gst,
+                    marketplace_fees: feeTotals.fees,
+                    charges: chargesTotal,
+                    ads_cost: adsCost,
+                    shipping_charges: round2(shipping),
+                    return_shipping_charges: returnFees,
+                    net_amount: netAmount,
+                    orders: entries,
+                    run_key: runKey || undefined,
+                    description: [
+                        billed.length ? `${billed.length} sponsored-listing click${billed.length === 1 ? '' : 's'}` : null,
+                        billedCharges.length ? `${billedCharges.length} late or cancellation charge${billedCharges.length === 1 ? '' : 's'}` : null,
+                    ].filter(Boolean).join(' · ') || undefined,
+                }], { session });
+                if (billed.length) {
+                    const r = await AdClick.updateMany(
+                        { _id: { $in: billed }, billed_payment_id: null },
+                        { $set: { billed_payment_id: payment._id } },
+                        { session },
+                    );
+                    if (r.modifiedCount !== billed.length) throw new Error('Ad clicks were billed by another run; try again');
+                }
+                if (billedCharges.length) {
+                    const r = await SellerCharge.updateMany(
+                        { _id: { $in: billedCharges }, billed_payment_id: null },
+                        { $set: { billed_payment_id: payment._id } },
+                        { session },
+                    );
+                    if (r.modifiedCount !== billedCharges.length) throw new Error('Charges were billed by another run; try again');
+                }
+            });
+        } finally {
+            await session.endSession();
+        }
+
+        // Legacy cache (the panel works from the payout records now).
+        await SellerPaymentSummary.findOneAndUpdate(
+            { seller_id: sid },
+            { $inc: { outstanding_amount: netAmount }, $set: { next_payout_date: payment.payment_date, next_payout_amount: netAmount } },
+            { upsert: true },
+        );
+
+        return {
+            created: true,
+            payment,
+            data: {
+                payment_id: payment._id,
+                net_amount: netAmount,
+                order_amount: round2(orderAmount),
+                marketplace_fees: feeTotals.fees,
+                fees: feeTotals,
+                charges: chargesTotal,
+                charges_billed: billedCharges.length,
+                charges_left_unbilled: round2(unbilledCharges.reduce((t, c) => t + c.total, 0) - chargesTotal),
+                ads_cost: adsCost,
+                ads_clicks_billed: billed.length,
+                ads_left_unbilled: round2(unbilled.reduce((t, c) => t + c.charge, 0) - adsCost),
+                shipping_charges: round2(shipping),
+                return_shipping_charges: returnFees,
+                order_count: sales,
+                return_count: returns,
+            },
+        };
+    } finally {
+        await lock.release();
+    }
+}
+
+/**
+ * Which automatic run is due now, or null. Daily by default, after
+ * PAYOUT_HOUR_IST (03:00 Indian time); PAYOUT_INTERVAL_MS runs it every
+ * N ms instead (tests, or more frequent payouts).
+ */
+export function payoutRunKey(now = Date.now()) {
+    const every = Number(process.env.PAYOUT_INTERVAL_MS || 0);
+    if (every > 0) return `every-${every}-${Math.floor(now / every)}`;
+    const hour = Number(process.env.PAYOUT_HOUR_IST ?? 3);
+    const ist = new Date(now + IST);
+    if (ist.getUTCHours() < hour) return null;
+    return `day-${ist.toISOString().slice(0, 10)}`;
+}
+
+/** One automatic run: every seller with delivered, shipped or returned orders. */
+export async function runPayouts(runKey) {
+    const sellers = await Order.distinct('seller_id', { status: { $in: [...PAYABLE, ...RETURNED] } });
+    const result = { sellers: sellers.length, created: 0, busy: 0, failed: 0, net: 0 };
+    for (const sid of sellers) {
+        if (!sid) continue;
+        try {
+            const r = await calculatePayout(sid, { runKey });
+            if (r.busy) result.busy += 1;
+            else if (r.created) { result.created += 1; result.net = round2(result.net + r.data.net_amount); }
+        } catch (err) {
+            result.failed += 1;
+            console.warn(`[payouts] seller ${sid}: ${err.message}`);
+        }
+    }
+    return result;
+}
+
+/** Creates payouts on schedule; one instance runs it at a time. PAYOUT_SCHEDULE=off turns it off. */
+export function startPayoutScheduler({ logger = console } = {}) {
+    if (String(process.env.PAYOUT_SCHEDULE || 'daily').toLowerCase() === 'off') return { stop() {} };
+    const check = Number(process.env.PAYOUT_CHECK_MS || 10 * 60 * 1000);
+    let stopped = false;
+    let done = null;
+    (async () => {
+        const lease = createLease(mongoose.connection, 'seller-service:payout-run', { ttlMs: 30 * 60 * 1000 });
+        while (!stopped) {
+            await sleep(check);
+            const runKey = payoutRunKey();
+            if (stopped || !runKey || runKey === done || mongoose.connection.readyState !== 1) continue;
+            try {
+                if (!(await lease.acquire())) continue;
+                const r = await runPayouts(runKey);
+                done = runKey;
+                if (r.created || r.failed) logger.log(`[payouts] ${runKey}: ${r.created} payouts, ₹${r.net}${r.failed ? `, ${r.failed} failed` : ''}`);
+            } catch (err) {
+                logger.warn(`[payouts] run failed: ${err.message}`);
+            } finally {
+                await lease.release();
+            }
+        }
+    })();
+    return { stop() { stopped = true; } };
+}

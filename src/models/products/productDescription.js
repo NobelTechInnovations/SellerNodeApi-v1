@@ -22,9 +22,23 @@ const productDescriptionSchema = new mongoose.Schema({
         type: String,
         trim: true
     },
+    // The seller's optional HTML section; sanitized wherever it is shown.
+    html_description: {
+        type: String,
+        default: ''
+    },
     meta_details: {
         type: [String],
         default: []
+    },
+    // What search engines show for the product page (falls back to title / description).
+    meta_title: {
+        type: String,
+        default: ''
+    },
+    meta_description: {
+        type: String,
+        default: ''
     },
     language: {
         type: String,

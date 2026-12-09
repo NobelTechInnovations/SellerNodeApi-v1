@@ -19,6 +19,9 @@ const orderProductSchema = new Schema({
   discount: { type: Number, default: 0 },
   refund: { type: Number, default: 0 },
   additional: { type: Schema.Types.Mixed, default: {} },
+  // this line's share of the order's marketplace fees (commission, platform, delivery, GST)
+  fees: { type: Schema.Types.Mixed, default: null },
+  weight_g: { type: Number, default: null },
   sellerId: { type: Schema.Types.ObjectId, ref: 'User' },
   product_instance: {
     name: String,

@@ -3,9 +3,9 @@ import 'dotenv/config';
 
 const connectDB = async () => {
     try {
-        const mongoURI = process.env.MONGO_URI;
+        const mongoURI = process.env.SELLER_DB_URI || process.env.MONGO_URI;
         if (!mongoURI) {
-            throw new Error('MONGO_URI is not defined in environment variables');
+            throw new Error('SELLER_DB_URI (or MONGO_URI) is not defined in environment variables');
         }
         
         console.log('Attempting to connect to MongoDB...');

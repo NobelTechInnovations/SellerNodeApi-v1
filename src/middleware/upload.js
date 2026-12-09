@@ -1,6 +1,5 @@
 import multer from 'multer';
-import multerS3 from 'multer-s3';
-import s3 from '../utils/s3Service.js';
+import { media } from '../utils/s3Service.js';
 
 // Define allowed file types
 const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -15,19 +14,8 @@ const fileFilter = (req, file, cb) => {
 };
 
 const upload = multer({
-    storage: multerS3({
-        s3: s3,
-        bucket: process.env.AWS_S3_BUCKET_NAME,
-        contentType: multerS3.AUTO_CONTENT_TYPE,
-        metadata: (req, file, cb) => {
-            cb(null, { fieldName: file.fieldname });
-        },
-        key: (req, file, cb) => {
-            const uploadType = req.uploadType || 'uploads';
-            const path = `${uploadType}/${Date.now().toString()}_${file.originalname}`;
-            cb(null, path);
-        }
-    }),
+    // MEDIA_STORAGE decides where files go (s3 / azure / local); req.file(s) keep .key and .location (public URL)
+    storage: media.multerStorage({ prefix: (req) => req.uploadType || 'uploads' }),
     fileFilter: fileFilter,
     limits: {
         fileSize: 5 * 1024 * 1024, // 5MB limit

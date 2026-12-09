@@ -1,0 +1,346 @@
+import mongoose from 'mongoose';
+import { EVENTS, DELIVERY_TYPES, canTransition } from '@oykloom/events';
+import { bus, EJSON } from './bus.js';
+import Order from '../models/orders/order.js';
+import OrderProduct from '../models/orders/orderProduct.js';
+import OrderCustomer from '../models/customers/customer.js';
+import DriverOrder from '../models/orders/driverOrder.js';
+import ProductMeta from '../models/products/productMeta.js';
+import ProductCombination from '../models/products/productCombination.js';
+import SellerBusinessDetails from '../models/users/sellerBusinessDetails.js';
+import ServiceableZone from '../models/admin/ServiceableZone.js';
+import User from '../models/users/user.js';
+import { feeSnapshot, slaFor, recordCharge } from '../services/orders/orderRules.js';
+
+/**
+ * The seller side of the order lifecycle.
+ *
+ *   buyer-service  ──order.placed──▶  createSellerOrder()      (order appears in the seller panel)
+ *   seller panel   ──accept/pack──▶   changeOrderStatus()      ──order.status_changed──▶ buyer, notifications
+ *   packed         ──────────────▶    requestDelivery()        ──delivery.requested────▶ delivery-service job queue
+ *   delivery-service ──delivery.*──▶  applyDeliveryEvent()     (status follows the driver)
+ *
+ * If delivery-service is down, requestDelivery() still succeeds: the
+ * request sits in the outbox / Kafka and becomes a delivery job as soon as
+ * delivery-service is back.
+ */
+
+const STOCK_RESERVATION = String(process.env.STOCK_RESERVATION || 'false').toLowerCase() === 'true';
+
+// ─────────────────────────────── helpers
+
+function eventPayload(order, extra = {}) {
+    return {
+        order_number: order.order_number,
+        order_id: String(order._id),
+        order_group_id: order.order_group_id || null,
+        seller_id: order.seller_id ? String(order.seller_id) : null,
+        customer_id: order.customer_id ? String(order.customer_id) : null,
+        status: order.status,
+        delivery_type: order.delivery_type || DELIVERY_TYPES.SAME_DAY,
+        ...extra,
+    };
+}
+
+// A mongoose document or a plain object, as a plain object.
+const plain = (o) => (typeof o?.toObject === 'function' ? o.toObject() : o);
+
+/** Compare-and-set status change that never moves an order backwards. */
+async function moveOrder(orderNumber, to, set = {}) {
+    const order = await Order.findOne({ order_number: orderNumber }).lean();
+    if (!order) {
+        console.warn(`[orders] ${orderNumber} not found in seller DB — skipped`);
+        return { order: null, changed: false };
+    }
+    if (!canTransition(order.status, to)) return { order, changed: false };
+    const res = await Order.updateOne({ _id: order._id, status: order.status }, { $set: { status: to, ...set } });
+    if (res.modifiedCount !== 1) throw new Error(`order ${orderNumber} changed concurrently, retrying`);
+    return { order: { ...order, status: to }, changed: true };
+}
+
+/** Atomically takes stock for every line; puts it all back if any line is short. */
+async function reserveStock(items) {
+    const taken = [];
+    for (const item of items) {
+        const qty = Number(item.qty) || 0;
+        if (qty <= 0) continue;
+        const byCombination = item.sku
+            ? await ProductCombination.updateOne({ sku: item.sku, stock: { $gte: qty } }, { $inc: { stock: -qty } })
+            : { matchedCount: 0 };
+        let ok = byCombination.modifiedCount === 1;
+        let undo = () => ProductCombination.updateOne({ sku: item.sku }, { $inc: { stock: qty } });
+        if (!ok) {
+            const byMeta = await ProductMeta.updateOne({ product_id: item.productId, stock: { $gte: qty } }, { $inc: { stock: -qty } });
+            ok = byMeta.modifiedCount === 1;
+            undo = () => ProductMeta.updateOne({ product_id: item.productId }, { $inc: { stock: qty } });
+        }
+        if (!ok) {
+            await Promise.allSettled(taken.map((fn) => fn()));
+            return { ok: false, short: item };
+        }
+        taken.push(undo);
+    }
+    return { ok: true };
+}
+
+// ─────────────────────────────── order.placed (from buyer-service)
+
+export async function createSellerOrder(event) {
+    const d = event.data;
+    if (await Order.exists({ order_number: d.order_number })) return; // already created (redelivery)
+
+    const orderId = new mongoose.Types.ObjectId(d.order_id);
+    // Leftovers from a half-finished earlier attempt (crash before the Order
+    // itself was written) are cleared so retries never duplicate lines.
+    await Promise.all([
+        OrderProduct.deleteMany({ order_id: orderId }),
+        OrderCustomer.deleteMany({ orderId }),
+    ]);
+
+    const delivery = d.delivery || {};
+    const customerDoc = await OrderCustomer.create({
+        orderId,
+        name: delivery.name || delivery.phone || 'Customer',
+        email: delivery.email,
+        phone: delivery.phone || 'N/A',
+        address: delivery.address || 'N/A',
+        pincode: delivery.pincode || 'N/A',
+        latitude: delivery.latitude,
+        longitude: delivery.longitude,
+    });
+
+    const lines = await OrderProduct.insertMany((d.items || []).map((i) => ({
+        order_id: orderId,
+        sku: i.sku,
+        productId: i.productId,
+        product_type: i.product_type,
+        base_price: i.base_price,
+        qty: i.qty,
+        total: i.total,
+        shipping: i.shipping || 0,
+        tax: i.tax || 0,
+        discount: i.discount || 0,
+        sellerId: d.seller_id,
+        product_instance: i.product_instance,
+    })));
+
+    let status = 'pending';
+    let rejectReason = null;
+    if (STOCK_RESERVATION) {
+        const stock = await reserveStock(d.items || []);
+        if (!stock.ok) {
+            status = 'rejected';
+            rejectReason = `out_of_stock:${stock.short.sku || stock.short.productId}`;
+        }
+    }
+
+    // Marketplace fees, fixed now (the order keeps them even if the schedule changes).
+    let fees = null;
+    try {
+        fees = await feeSnapshot(lines);
+        await OrderProduct.bulkWrite(lines.map((l, i) => ({
+            updateOne: { filter: { _id: l._id }, update: { $set: { fees: fees.lines[i], weight_g: fees.lines[i].weight_g } } },
+        })));
+    } catch (err) {
+        console.warn(`[orders] fees for ${d.order_number} not computed: ${err.message}`);
+    }
+    const deliveryType = d.delivery_type === DELIVERY_TYPES.STANDARD ? DELIVERY_TYPES.STANDARD : DELIVERY_TYPES.SAME_DAY;
+    const sla = slaFor(deliveryType, new Date());
+    const order = await Order.create({
+        _id: orderId,
+        fees: fees ? { ...fees.totals, rates: fees.rates } : null,
+        dispatch_by: sla.dispatch_by,
+        auto_cancel_at: sla.auto_cancel_at,
+        order_number: d.order_number,
+        order_group_id: d.order_group_id,
+        seller_id: d.seller_id,
+        delivery_type: deliveryType,
+        customer_id: d.customer_id,
+        customer_email: d.customer_email,
+        status,
+        total_amount: d.total_amount,
+        total_qty: d.total_qty,
+        total_item: d.total_item,
+        sub_total_amount: d.sub_total_amount,
+        final_amount: d.final_amount,
+        discount: d.discount,
+        tax: d.tax,
+        shipping: d.shipping,
+        extra: { ...(d.extra || {}), payment: d.payment || null, placed_via: 'buyer-service', reject_reason: rejectReason },
+        orderProduct: lines[0]?._id,
+        orderCustomer: customerDoc._id,
+    });
+
+    if (status === 'rejected') {
+        await bus.publish(EVENTS.ORDER_STATUS_CHANGED, order.order_number, eventPayload(order, { previous: 'pending', reason: rejectReason }));
+    }
+}
+
+// ─────────────────────────────── seller actions
+
+/**
+ * Seller (or admin) moves an order. Returns { ok, status, error }.
+ * Packing an order (ready_to_ship) automatically requests a driver.
+ */
+export async function changeOrderStatus(order, to, { reason = null, by = 'seller', forceLocal = false, set = {} } = {}) {
+    const from = order.status;
+    if (!canTransition(from, to)) {
+        return { ok: false, error: `Order is "${from}" and cannot be moved to "${to}"` };
+    }
+    const now = new Date();
+    const fields = { ...set };
+    const sameDay = (order.delivery_type || DELIVERY_TYPES.SAME_DAY) === DELIVERY_TYPES.SAME_DAY;
+    let charge = null;
+    // Shipping moment: packed for same-day (a driver collects it), tracking entered for standard.
+    if ((to === 'ready_to_ship' || to === 'shipped') && !order.dispatched_at) {
+        fields.dispatched_at = now;
+        if (sameDay && order.dispatch_by && now > new Date(order.dispatch_by)) charge = 'late_dispatch';
+    }
+    if (to === 'cancelled' || to === 'rejected') {
+        fields.cancellation = { by, reason: reason || null, at: now };
+        if (by === 'seller') charge = 'seller_cancellation';
+        else if (by === 'system') charge = 'auto_cancellation';
+    }
+    if (to === 'delivered') fields.delivered_at = now;
+    const res = await Order.updateOne({ _id: order._id, status: from }, { $set: { status: to, ...fields } });
+    if (res.modifiedCount !== 1) return { ok: false, error: 'Order was changed by someone else, refresh and try again' };
+    order.status = to;
+    for (const [k, v] of Object.entries(fields)) if (!k.includes('.')) order[k] = v;
+    let charged = null;
+    if (charge) {
+        try {
+            charged = await recordCharge(plain(order), charge, reason);
+        } catch (err) {
+            console.error(`[orders] ${charge} charge for ${order.order_number} not recorded: ${err.message}`);
+        }
+    }
+    await bus.publish(EVENTS.ORDER_STATUS_CHANGED, order.order_number, eventPayload(order, {
+        previous: from,
+        reason,
+        by,
+        tracking: to === 'shipped' ? fields.tracking || null : undefined,
+        return_note: to === 'return_in_process' || to === 'return_rejected' ? reason || null : undefined,
+    }));
+    if (to === 'ready_to_ship') await requestDelivery(order, { forceLocal });
+    return { ok: true, status: to, charge: charged };
+}
+
+// ─────────────────────────────── buyer actions (buyer-service events)
+
+/** The buyer cancelled before the seller packed it: no charge on anyone; a driver job is withdrawn. */
+export async function applyBuyerCancel(event) {
+    const d = event.data || {};
+    const order = await Order.findOne({ order_number: d.order_number });
+    if (!order || order.status === 'cancelled') return;
+    const r = await changeOrderStatus(order, 'cancelled', { by: 'buyer', reason: d.reason || 'Cancelled by the buyer' });
+    if (!r.ok) console.warn(`[orders] buyer cancel of ${d.order_number} not applied: ${r.error}`);
+}
+
+/** The buyer asked to return delivered items: the seller decides in the panel. */
+export async function applyReturnRequest(event) {
+    const d = event.data || {};
+    await moveOrder(d.order_number, 'return_requested', {
+        return_request: {
+            items: d.items || [],
+            reason: d.reason || null,
+            details: d.details || null,
+            refund_method: d.refund_method || null,
+            amount: d.amount || 0,
+            requested_at: d.requested_at || event.occurredAt || new Date(),
+            decision: null,
+        },
+    });
+}
+
+/**
+ * Hands a packed order to the right delivery system. Safe to call again
+ * (both consumers key the request by order number).
+ *   same_day (or older orders without a type) → delivery.requested → delivery-service, local drivers
+ *   standard                                  → shipment.requested → Oykloom global delivery
+ * A standard order is never offered to local drivers, unless an admin
+ * explicitly sends it to one (forceLocal).
+ */
+export async function requestDelivery(order, { forceLocal = false } = {}) {
+    const [customer, lines, business, zone, seller] = await Promise.all([
+        order.orderCustomer ? OrderCustomer.findById(order.orderCustomer).lean() : OrderCustomer.findOne({ orderId: order._id }).lean(),
+        OrderProduct.find({ order_id: order._id }).lean(),
+        SellerBusinessDetails.findOne({ seller_id: order.seller_id }).lean(),
+        ServiceableZone.findOne({ seller_id: order.seller_id }).lean(),
+        User.findById(order.seller_id).lean(),
+    ]);
+
+    // GeoJSON is [lng, lat]. Prefer the serviceable zone (set at onboarding),
+    // then the business location. No Google geocoding needed.
+    const pickupCoords = [zone?.location?.coordinates, business?.location?.coordinates]
+        .find((c) => Array.isArray(c) && c.length === 2 && (c[0] !== 0 || c[1] !== 0)) || null;
+    const dropCoords = customer?.longitude != null && customer?.latitude != null
+        ? [Number(customer.longitude), Number(customer.latitude)]
+        : null;
+
+    const deliveryType = order.delivery_type === DELIVERY_TYPES.STANDARD && !forceLocal ? DELIVERY_TYPES.STANDARD : DELIVERY_TYPES.SAME_DAY;
+    const eventType = deliveryType === DELIVERY_TYPES.STANDARD ? EVENTS.SHIPMENT_REQUESTED : EVENTS.DELIVERY_REQUESTED;
+
+    await bus.publish(eventType, order.order_number, eventPayload(order, {
+        delivery_type: deliveryType,
+        pickup: {
+            name: business?.business_name || seller?.name || 'Store',
+            phone: seller?.phone || 'N/A',
+            address: business?.business_address || zone?.seller_info?.business_address || 'N/A',
+            pincode: business?.pincode || zone?.seller_info?.pincode || 'N/A',
+            coordinates: pickupCoords,
+        },
+        drop: {
+            name: customer?.name || 'Customer',
+            phone: customer?.phone || 'N/A',
+            address: customer?.address || 'N/A',
+            pincode: customer?.pincode || 'N/A',
+            coordinates: dropCoords,
+        },
+        items: lines.map((l) => ({ name: l.product_instance?.name || l.sku || 'Item', quantity: l.qty, price: l.base_price })),
+        amount: order.final_amount,
+        payment: order.extra?.payment || null,
+    }));
+}
+
+// ─────────────────────────────── delivery-service updates
+
+export async function applyDeliveryEvent(event) {
+    const d = event.data;
+    switch (event.type) {
+        case EVENTS.DELIVERY_JOB_CREATED:
+            await moveOrder(d.order_number, 'ready_to_pickup', {
+                'extra.delivery.job_id': d.job_id,
+                'extra.delivery.store_otp': d.store_otp,
+                'extra.delivery.requested_at': event.occurredAt,
+            });
+            break;
+        case EVENTS.DELIVERY_ASSIGNED: {
+            const { changed, order } = await moveOrder(d.order_number, 'driver_accepted', { 'extra.delivery.driver': d.driver });
+            if (changed) {
+                await DriverOrder.updateOne(
+                    { order_number: order.order_number },
+                    { $set: { driver_details: d.driver, status: 'driver_accepted' } },
+                    { upsert: true },
+                );
+            }
+            break;
+        }
+        case EVENTS.DELIVERY_PICKED_UP:
+            await moveOrder(d.order_number, 'out_for_delivery', { 'extra.delivery.picked_up_at': event.occurredAt });
+            await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'out_for_delivery' } });
+            break;
+        case EVENTS.DELIVERY_DELIVERED:
+            await moveOrder(d.order_number, 'delivered', { 'extra.delivery.delivered_at': event.occurredAt, delivered_at: event.occurredAt ? new Date(event.occurredAt) : new Date() });
+            await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'delivered' } });
+            break;
+        default:
+            break;
+    }
+}
+
+// ─────────────────────────────── buyer behaviour → seller analytics
+
+export async function storeBehaviorEvent(event) {
+    const doc = EJSON.deserialize(event.data.doc, { relaxed: false });
+    await mongoose.connection.db.collection('userevents').replaceOne({ _id: doc._id }, doc, { upsert: true });
+}
