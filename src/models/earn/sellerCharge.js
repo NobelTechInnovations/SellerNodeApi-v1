@@ -18,6 +18,10 @@ const sellerChargeSchema = new Schema({
   rate: { type: Number, default: 0 },
   amount: { type: Number, default: 0 },
   gst: { type: Number, default: 0 },
+  // GST split: CGST + SGST for a seller in Delhi (Oykloom's GST state), IGST otherwise
+  cgst: { type: Number, default: 0 },
+  sgst: { type: Number, default: 0 },
+  igst: { type: Number, default: 0 },
   total: { type: Number, default: 0 },
   reason: { type: String },
   billed_payment_id: { type: Schema.Types.ObjectId, ref: 'SellerPayment', default: null },

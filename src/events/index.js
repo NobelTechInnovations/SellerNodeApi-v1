@@ -1,7 +1,7 @@
 import { TOPICS, EVENTS } from '@oykloom/events';
 import { bus } from './bus.js';
 import { startCatalogPublisher } from './catalogPublisher.js';
-import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
+import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
 import { storeBuyerAccount } from './customerEvents.js';
 
@@ -33,7 +33,7 @@ export function startEvents() {
     bus.subscribe({
         group: 'analytics',
         topics: [TOPICS.BEHAVIOR],
-        handlers: { [EVENTS.BEHAVIOR_TRACKED]: storeBehaviorEvent },
+        handlers: { [EVENTS.BEHAVIOR_TRACKED]: storeBehaviorEvent, [EVENTS.BEHAVIOR_FORGOTTEN]: forgetBehaviorEvents },
     });
 
     // Sponsored listings: buyer-service reports what it showed and what was

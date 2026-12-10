@@ -1,0 +1,56 @@
+import { integration } from '@oykloom/events';
+
+/**
+ * Email through any SMTP mailbox (Zoho, Gmail, Amazon SES, Brevo …), set up in
+ * the admin panel (Settings ▸ Keys ▸ Email). Uses nodemailer when the service
+ * has it installed (this service); otherwise reports not_installed.
+ */
+const cfg = () => {
+    const s = integration('smtp') || {};
+    return {
+        host: s.host || process.env.SMTP_HOST || '',
+        port: Number(s.port || process.env.SMTP_PORT || 587),
+        secure: (s.secure || process.env.SMTP_SECURE || 'no') === 'yes',
+        user: s.user || process.env.SMTP_USER || '',
+        password: s.password || process.env.SMTP_PASSWORD || '',
+        fromEmail: s.from_email || process.env.SMTP_FROM_EMAIL || '',
+        fromName: s.from_name || process.env.SMTP_FROM_NAME || 'Oykloom',
+    };
+};
+
+export const emailConfigured = () => { const c = cfg(); return Boolean(c.host && c.user && c.password && c.fromEmail); };
+
+/** { to, subject, text, html? } → { sent, id?, reason?, message? }. Never throws. */
+export async function sendEmail({ to, subject, text, html } = {}, override = null) {
+    const c = override ? { ...cfg(), ...override } : cfg();
+    if (!c.host || !c.user || !c.password || !c.fromEmail) return { sent: false, reason: 'not_configured' };
+    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(to))) return { sent: false, reason: 'bad_address' };
+    let nodemailer;
+    try {
+        nodemailer = (await import('nodemailer')).default;
+    } catch {
+        return { sent: false, reason: 'not_installed' };
+    }
+    try {
+        const transport = nodemailer.createTransport({
+            host: c.host,
+            port: c.port,
+            secure: c.secure,
+            auth: { user: c.user, pass: c.password },
+            connectionTimeout: 10000,
+            greetingTimeout: 10000,
+            socketTimeout: 15000,
+        });
+        const info = await transport.sendMail({
+            from: { name: c.fromName, address: c.fromEmail },
+            to: String(to),
+            subject: String(subject || '').slice(0, 200),
+            text: String(text || ''),
+            html: html || undefined,
+        });
+        return { sent: true, id: info?.messageId || null };
+    } catch (err) {
+        console.warn('[email] not sent:', err?.code || err?.name || 'error');
+        return { sent: false, reason: 'smtp_error', message: String(err?.response || err?.message || '').slice(0, 200) };
+    }
+}

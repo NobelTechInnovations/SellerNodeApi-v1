@@ -1,6 +1,7 @@
 import express from 'express';
 import * as SellerController from '../controllers/sellerController.js';
-import adminAuth from '../../../middleware/adminAuth.js';
+import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
+import { getSellerPerformance, putPayoutHold } from '../controllers/controlController.js';
 
 const router = express.Router();
 
@@ -13,6 +14,9 @@ router.get('/:id', adminAuth, SellerController.getSellerDetails);
 router.post('/:id/approve', adminAuth, SellerController.approveSeller);
 router.post('/:id/reject', adminAuth, SellerController.rejectSeller);
 router.post('/:id/suspend', adminAuth, SellerController.suspendSeller);
+// How the seller is doing (orders, cancellations, late dispatch, returns, money) and the payout hold.
+router.get('/:id/performance', adminAuth, getSellerPerformance);
+router.put('/:id/payout-hold', adminAuth, requireAdminRole('super_admin', 'admin'), putPayoutHold);
 
 // Same-day delivery area (map circle around the store)
 router.get('/:id/zone', adminAuth, SellerController.getSellerZone);

@@ -30,6 +30,7 @@ router.get('/inventory', auth, productController.getInventory);
 // "Write with AI" (title, description, search text, details). Above '/:product_id' too.
 router.get('/ai', auth, aiController.aiStatus);
 router.post('/ai/write', auth, aiController.aiWrite);
+router.post('/ai/category', auth, aiController.aiCategory);
 // Get single product
 router.get('/:product_id', auth, productController.getProduct);
 router.get('/:product_id/details', auth, productController.getProductDetails);

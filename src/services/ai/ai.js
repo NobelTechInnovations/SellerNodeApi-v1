@@ -140,7 +140,14 @@ export function parseJsonObject(text) {
     }
 }
 
-async function askClaude(ai, { system, prompt, schema, effort, maxTokens, timeoutMs }) {
+// Photos go before the words (vision); a message without photos stays plain text.
+const claudeContent = (prompt, images = []) => (images.length
+    ? [...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } })), { type: 'text', text: prompt }]
+    : prompt);
+// system: a string, or text blocks (a stable block can carry cache_control).
+const systemText = (system) => (Array.isArray(system) ? system.map((b) => b.text).join('\n\n') : system);
+
+async function askClaude(ai, { system, prompt, images, schema, effort, maxTokens, timeoutMs }) {
     const fallback = SERVER_FALLBACK.has(ai.model);
     const headers = { 'content-type': 'application/json', 'x-api-key': ai.key, 'anthropic-version': '2026-10-21' };
     if (fallback) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
@@ -148,7 +155,7 @@ async function askClaude(ai, { system, prompt, schema, effort, maxTokens, timeou
         model: ai.model,
         max_tokens: maxTokens,
         system,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content: claudeContent(prompt, images) }],
         // The answer is held to the schema (structured outputs); effort keeps short jobs quick.
         output_config: { effort, format: { type: 'json_schema', schema } },
     };
@@ -166,7 +173,7 @@ async function askNvidia(ai, { system, prompt, schema, maxTokens, timeoutMs }) {
     const body = {
         model: ai.model,
         messages: [
-            { role: 'system', content: `${system}\n\nAnswer with one JSON object only, no other text, matching this JSON Schema:\n${JSON.stringify(schema)}` },
+            { role: 'system', content: `${systemText(system)}\n\nAnswer with one JSON object only, no other text, matching this JSON Schema:\n${JSON.stringify(schema)}` },
             { role: 'user', content: prompt },
         ],
         max_tokens: Math.min(maxTokens, 4000),
@@ -196,12 +203,13 @@ async function askNvidia(ai, { system, prompt, schema, maxTokens, timeoutMs }) {
 
 /**
  * One JSON answer for a short job. `schema` is a JSON Schema (objects with
- * additionalProperties: false and every property required).
+ * additionalProperties: false and every property required). `images`
+ * ([{ media_type, data (base64) }]) reach Claude only; NVIDIA's model reads text.
  */
-export async function completeJson({ system, prompt, schema, effort = 'low', maxTokens = 16000, timeoutMs = 60 * 1000, setup }) {
+export async function completeJson({ system, prompt, images = [], schema, effort = 'low', maxTokens = 16000, timeoutMs = 60 * 1000, setup }) {
     const ai = setup || (await aiSetup());
     if (!ai) throw new AiError(503, 'AI isn’t set up on Oykloom yet.', 'not_configured');
-    const args = { system, prompt, schema, effort, maxTokens, timeoutMs };
+    const args = { system, prompt, images, schema, effort, maxTokens, timeoutMs };
     let text;
     try {
         text = ai.provider === 'anthropic' ? await askClaude(ai, args) : await askNvidia(ai, args);

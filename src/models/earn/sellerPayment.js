@@ -16,7 +16,18 @@ const sellerPaymentSchema = new Schema({
   platform_fees: { type: Number, default: 0 },
   delivery_fees: { type: Number, default: 0 },
   gst_on_fees: { type: Number, default: 0 },
-  marketplace_fees: { type: Number, default: 0 }, // all four together
+  marketplace_fees: { type: Number, default: 0 }, // commission, platform fee and GST (older payouts: delivery too)
+  // GST on every Oykloom fee in this payout (sales fees, charges, ads, return pickups),
+  // split for Oykloom's GST invoice: CGST + SGST for a seller in Delhi, IGST otherwise.
+  gst: {
+    cgst: { type: Number, default: 0 },
+    sgst: { type: Number, default: 0 },
+    igst: { type: Number, default: 0 },
+    total: { type: Number, default: 0 },
+  },
+  ads_gst: { type: Number, default: 0 }, // GST on ads_cost
+  return_fee_gst: { type: Number, default: 0 }, // GST on return_shipping_charges
+  hold_days: { type: Number, default: null }, // sales paid this many days after delivery
   charges: { type: Number, default: 0 }, // late-dispatch and cancellation charges
   ads_cost: { type: Number, default: 0 }, // Amount spent on ads
   referral_earnings: { type: Number, default: 0 }, // Earnings from referrals

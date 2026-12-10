@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
 import mongoose from 'mongoose';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -17,10 +19,15 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
+// Photos for "Fill with AI" live on local disk here, whatever .env says.
+process.env.MEDIA_STORAGE = 'local';
+process.env.MEDIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oykloom-media-'));
+process.env.MEDIA_PUBLIC_URL = '/media';
 
 const review = await import('../services/catalog/listingReview.js');
 const ai = await import('../services/ai/ai.js');
-const { writeProductCopy } = await import('../services/ai/productCopy.js');
+const { writeProductCopy, suggestCategory } = await import('../services/ai/productCopy.js');
+const { media } = await import('../utils/s3Service.js');
 const { default: Product } = await import('../models/products/product.js');
 const { default: ProductDescription } = await import('../models/products/productDescription.js');
 const { default: ProductImage } = await import('../models/products/productImage.js');
@@ -47,7 +54,7 @@ function stubClaude() {
         const body = JSON.parse(init.body);
         calls.push({ url, headers: init.headers, body });
         const out = answer(body);
-        if (out instanceof Error) return new Response(JSON.stringify({ error: { message: out.message } }), { status: 529 });
+        if (out instanceof Error) return new Response(JSON.stringify({ error: { message: out.message } }), { status: out.status || 529 });
         return new Response(JSON.stringify({
             stop_reason: 'end_turn',
             content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(out) }],
@@ -88,6 +95,7 @@ after(async () => {
     globalThis.fetch = realFetch;
     await mongoose.disconnect();
     await mongo?.stop();
+    fs.rmSync(process.env.MEDIA_DIR, { recursive: true, force: true });
 });
 
 beforeEach(async () => {
@@ -227,6 +235,57 @@ test('Write with AI: copy, keywords and details matched to the category options'
     await assert.rejects(writeProductCopy(String(seller._id), { title: '', description: '' }), /product name/);
     await ai.saveAiSettings({ provider: 'anthropic', key: '', clear_key: true });
     await assert.rejects(writeProductCopy(String(seller._id), { title: 'tee' }), /isn’t switched on/);
+});
+
+test('Fill with AI: the photo goes to Claude, the category comes from the list, other addresses are never read', async () => {
+    stubClaude();
+    await ai.saveAiSettings({ provider: 'anthropic', key: 'sk-ant-test-key-not-real-0000000000' });
+    const home = await Category.create({ name: 'Home', slug: 'home' });
+    const sheets = await Category.create({ name: 'Bedsheets', slug: 'bedsheets', parent: home._id, ancestors: [home._id] });
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 7)]);
+    const { url } = await media.put({ key: 'products/ai_tee.jpg', body: jpeg, contentType: 'image/jpeg' });
+    const isCategory = (body) => body.output_config.format.schema.required.includes('choice');
+
+    // Listed by path: 1. Clothing › T-shirts, 2. Home › Bedsheets
+    answer = () => ({ choice: 1, others: [1, 2, 9] });
+    const found = await suggestCategory(String(seller._id), { title: 'block print tee', images: [url, 'https://evil.test/x.jpg'] }, { logger: quiet });
+    assert.deepEqual(found.category, { id: String(leaf._id), name: 'T-shirts', path: [{ id: String(leaf.parent), name: 'Clothing' }, { id: String(leaf._id), name: 'T-shirts' }] });
+    assert.deepEqual(found.others.map((c) => c.id), [String(sheets._id)], 'the same, unknown and out-of-range numbers are dropped');
+    assert.equal(found.photos_used, 1);
+    const [call] = calls;
+    assert.ok(isCategory(call.body));
+    assert.deepEqual(call.body.messages[0].content[0], { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg.toString('base64') } });
+    assert.match(call.body.messages[0].content[1].text, /Product name: block print tee[\s\S]*Photos of the product: 1/);
+    assert.match(call.body.system[1].text, /^Categories:\n1\. Clothing › T-shirts\n2\. Home › Bedsheets$/);
+    assert.deepEqual(call.body.system[1].cache_control, { type: 'ephemeral' }, 'the list is cached between products');
+    assert.ok(calls.every((c) => c.url === 'https://api.anthropic.com/v1/messages'), 'the outside address is never fetched');
+
+    // Not ours or not there: text only
+    calls = [];
+    answer = () => ({ choice: 0, others: [] });
+    const none = await suggestCategory(String(seller._id), { title: 'tee', images: ['/media/../secret.jpg', 'https://evil.test/other/ai_tee.jpg', '/media/products/missing.jpg'] }, { logger: quiet });
+    assert.equal(none.category, null);
+    assert.equal(none.photos_used, 0);
+    assert.equal(typeof calls[0].body.messages[0].content, 'string');
+
+    // The API refuses the photo: asked once more without it
+    calls = [];
+    answer = (body) => (Array.isArray(body.messages[0].content) ? Object.assign(new Error('Could not process image'), { status: 400 }) : { choice: 2, others: [] });
+    const retried = await suggestCategory(String(seller._id), { title: 'cotton bedsheet', images: [url] }, { logger: quiet });
+    assert.equal(retried.category.id, String(sheets._id));
+    assert.equal(retried.photos_used, 0);
+    assert.equal(calls.length, 2);
+    assert.doesNotMatch(calls[1].body.messages[0].content, /Photos of the product/);
+
+    // Writing with a photo and no words yet
+    calls = [];
+    answer = () => ({ title: 'Indigo cotton t-shirt', description: 'A soft tee.', meta_title: 'Indigo cotton t-shirt', meta_description: 'Soft tee.', keywords: ['tee'], attributes: [] });
+    const out = await writeProductCopy(String(seller._id), { title: '', images: [url], category_id: String(leaf._id) }, { logger: quiet });
+    assert.equal(out.title, 'Indigo cotton t-shirt');
+    assert.equal(out.photos_used, 1);
+    assert.equal(calls[0].body.messages[0].content[0].type, 'image');
+    await assert.rejects(writeProductCopy(String(seller._id), { title: '', images: ['https://evil.test/x.jpg'] }, { logger: quiet }), /product name/);
+    await assert.rejects(suggestCategory(String(seller._id), {}, { logger: quiet }), /Add a photo/);
 });
 
 test('settings: the key is sealed and never shown', async () => {

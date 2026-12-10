@@ -1,5 +1,7 @@
-import { getPolicy, orderFees, penaltyFor, round2, DELIVERY_TYPES } from '@oykloom/events';
+import { getPolicy, orderFees, penaltyFor, round2, gstPlace, DELIVERY_TYPES } from '@oykloom/events';
 import ProductMeta from '../../models/products/productMeta.js';
+import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
+import SellerWarehouse from '../../models/users/sellerWarehouse.js';
 import Product from '../../models/products/product.js';
 import Category from '../../models/products/category.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
@@ -39,12 +41,38 @@ export async function departmentOfCategory(categoryId) {
     return c?.name || null;
 }
 
+const placeCache = new Map(); // seller id → { at, place }
+
 /**
- * Fees for a new seller order from its lines, fixed at placement so later
- * changes to the schedule never touch it. Lines without a known weight
- * count as 500 g between them (weight_known says whether all were known).
+ * Where a seller is for GST on Oykloom's fees ({ state_code, intra, source }):
+ * the GSTIN if they gave one, else the business pincode, else their default
+ * warehouse's state. intra (Delhi) → CGST + SGST, otherwise IGST.
  */
-export async function feeSnapshot(lines, policy = getPolicy()) {
+export async function sellerGstPlace(sellerId, policy = getPolicy()) {
+    const key = String(sellerId || '');
+    if (!key) return gstPlace({}, policy);
+    const hit = placeCache.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.place;
+    const [biz, wh] = await Promise.all([
+        SellerBusinessDetails.findOne({ seller_id: sellerId }, { business_identity_type: 1, business_identity_number: 1, pincode: 1 }).lean(),
+        SellerWarehouse.findOne({ seller_id: sellerId }, { state: 1, pincode: 1, is_default: 1 }).sort({ is_default: -1 }).lean(),
+    ]);
+    const idType = String(biz?.business_identity_type || '').toLowerCase();
+    const place = gstPlace({
+        gstin: idType.includes('gst') ? biz?.business_identity_number : null,
+        pincode: biz?.pincode || wh?.pincode || null,
+        state: wh?.state || null,
+    }, policy);
+    placeCache.set(key, { at: Date.now(), place });
+    return place;
+}
+
+/**
+ * Oykloom's fees for a new seller order from its lines, fixed at placement
+ * so later changes to the schedule never touch it. The buyer pays for
+ * delivery, so the weight is kept for information only.
+ */
+export async function feeSnapshot(lines, policy = getPolicy(), place = { intra: false }) {
     const ids = [...new Set(lines.map((l) => l.productId).filter(Boolean))];
     const [weights, departments] = await Promise.all([weightsFor(ids), departmentsFor(ids, policy)]);
     let weightG = 0;
@@ -56,16 +84,18 @@ export async function feeSnapshot(lines, policy = getPolicy()) {
     }
     const fees = orderFees({
         lines: lines.map((l) => ({ amount: Number(l.total) || 0, qty: l.qty, department: departments.get(l.productId) })),
-        weightG,
+        intra: Boolean(place?.intra),
     }, policy);
     return {
         lines: fees.lines.map((f, i) => ({ ...f, weight_g: weights.get(lines[i].productId) ? weights.get(lines[i].productId) * (Number(lines[i].qty) || 1) : null })),
-        totals: { ...fees.totals, weight_known: known },
+        totals: { ...fees.totals, weight_g: weightG || null, weight_known: known },
         rates: {
             commission_rate: policy.commissionRate,
             platform_fee_per_unit: policy.platformFeePerUnit,
             gst_rate: policy.gstRate,
-            delivery: policy.delivery,
+            gst_state_code: place?.state_code || null,
+            gst_intra: Boolean(place?.intra),
+            delivery_paid_by: 'buyer',
         },
     };
 }
@@ -88,7 +118,8 @@ export const orderValue = (order) => round2(order.sub_total_amount || order.tota
  * the existing one). Returns the charge, or null when it would be ₹0.
  */
 export async function recordCharge(order, kind, reason, policy = getPolicy()) {
-    const p = penaltyFor(kind, orderValue(order), policy);
+    const place = await sellerGstPlace(order.seller_id, policy).catch(() => ({ intra: false }));
+    const p = penaltyFor(kind, orderValue(order), policy, place.intra);
     if (!(p.total > 0) || !order.seller_id) return null;
     try {
         const doc = await SellerCharge.create({
@@ -100,6 +131,9 @@ export async function recordCharge(order, kind, reason, policy = getPolicy()) {
             rate: p.rate,
             amount: p.amount,
             gst: p.gst,
+            cgst: p.cgst,
+            sgst: p.sgst,
+            igst: p.igst,
             total: p.total,
             reason: reason || undefined,
         });

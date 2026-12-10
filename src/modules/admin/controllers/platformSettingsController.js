@@ -1,0 +1,38 @@
+import {
+    feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
+    businessSettingsView, saveBusinessSettings,
+} from '../../../services/settings/platformSettings.js';
+
+// Settings ▸ Fees, Settings ▸ Keys and Settings ▸ Business in the admin panel.
+
+const fail = (res, err, what) => {
+    if (err instanceof SettingsError) return res.status(err.status).json({ success: false, message: err.message, errors: err.errors || undefined });
+    console.error(`${what}:`, err);
+    return res.status(500).json({ success: false, message: 'Something went wrong. Try again.' });
+};
+const staffId = (req) => req.admin?._id || req.user?._id || null;
+
+export const getFees = async (req, res) => {
+    try { return res.json({ success: true, data: await feeSettingsView() }); } catch (err) { return fail(res, err, 'getFees'); }
+};
+export const putFees = async (req, res) => {
+    try { return res.json({ success: true, message: 'Fees saved. Every service uses them within a minute; orders already placed keep their fees.', data: await saveFeeSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putFees'); }
+};
+export const getKeys = async (req, res) => {
+    try { return res.json({ success: true, data: await integrationsView() }); } catch (err) { return fail(res, err, 'getKeys'); }
+};
+export const putKeys = async (req, res) => {
+    try { return res.json({ success: true, message: 'Keys saved.', data: await saveIntegration(req.params.section, req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putKeys'); }
+};
+export const deleteKeys = async (req, res) => {
+    try { return res.json({ success: true, message: 'Keys removed.', data: await clearIntegration(req.params.section, staffId(req)) }); } catch (err) { return fail(res, err, 'deleteKeys'); }
+};
+export const testKeys = async (req, res) => {
+    try { return res.json({ success: true, data: await testIntegration(req.params.section, req.body || {}) }); } catch (err) { return fail(res, err, 'testKeys'); }
+};
+export const getBusiness = async (req, res) => {
+    try { return res.json({ success: true, data: await businessSettingsView() }); } catch (err) { return fail(res, err, 'getBusiness'); }
+};
+export const putBusiness = async (req, res) => {
+    try { return res.json({ success: true, message: 'Business details saved. The shop shows them within a minute.', data: await saveBusinessSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putBusiness'); }
+};

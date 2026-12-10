@@ -2,7 +2,7 @@ import Order from '../../../models/orders/order.js';
 import OrderProduct from '../../../models/orders/orderProduct.js';
 import SellerPayment from '../../../models/earn/sellerPayment.js';
 import SellerPaymentSummary from '../../../models/earn/sellerPaymentSummary.js';
-import { calculatePayout } from '../../../services/payouts/payoutService.js';
+import { calculatePayout, payoutHold } from '../../../services/payouts/payoutService.js';
 import { adsPaymentSummary } from '../../../services/ads/adsService.js';
 import mongoose from 'mongoose';
 
@@ -103,6 +103,7 @@ export const getPaymentSummary = async (req, res) => {
         .select('ads_cost return_shipping_charges shipping_charges marketplace_fees charges orders.is_return').lean(),
       adsPaymentSummary(sellerId),
     ]);
+    const hold = await payoutHold(sellerId);
 
     const next = due.find((p) => p.payout_status !== 'failed') || null;
     const last = paid[0] || null;
@@ -121,6 +122,8 @@ export const getPaymentSummary = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
+        // Oykloom put payouts on hold (Admin ▸ Sellers): shown on the Payments page.
+        payout_hold: hold ? { reason: hold.reason || null, at: hold.at || null } : null,
         payments_to_date: sum(paid, 'net_amount'),
         payouts_completed: paid.length,
         total_outstanding_payment: sum(due, 'net_amount'),
@@ -301,6 +304,9 @@ export const calculateSellerPayments = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Seller ID is required' });
     }
     const r = await calculatePayout(sellerId);
+    if (r.held) {
+      return res.status(409).json({ success: false, message: `Payouts for this seller are on hold${r.hold.reason ? `: ${r.hold.reason}` : ''}. Lift the hold in Admin ▸ Sellers first.` });
+    }
     if (r.busy) {
       return res.status(409).json({ success: false, message: 'A payout for this seller is being calculated right now. Try again in a minute.' });
     }
@@ -335,6 +341,12 @@ export const processSellerPayment = async (req, res) => {
         success: false,
         message: 'Enter the bank transaction reference (UTR) for this payout'
       });
+    }
+
+    const owed = await SellerPayment.findById(paymentId).select('seller_id').lean();
+    const hold = owed ? await payoutHold(owed.seller_id) : null;
+    if (hold) {
+      return res.status(409).json({ success: false, message: `Payouts for this seller are on hold${hold.reason ? `: ${hold.reason}` : ''}. Lift the hold before paying.` });
     }
 
     // Only a payout that is still owed can be marked as paid, and only once
@@ -409,6 +421,10 @@ export const generateInitialPaymentHistory = async (req, res) => {
         success: false,
         message: 'Seller ID is required'
       });
+    }
+
+    if (await payoutHold(sellerId)) {
+      return res.status(409).json({ success: false, message: 'Payouts for this seller are on hold. Lift the hold in Admin ▸ Sellers first.' });
     }
 
     console.log(`Generating initial payment history for seller: ${sellerId}`);

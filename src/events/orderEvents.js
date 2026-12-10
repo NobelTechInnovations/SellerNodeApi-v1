@@ -10,7 +10,7 @@ import ProductCombination from '../models/products/productCombination.js';
 import SellerBusinessDetails from '../models/users/sellerBusinessDetails.js';
 import ServiceableZone from '../models/admin/ServiceableZone.js';
 import User from '../models/users/user.js';
-import { feeSnapshot, slaFor, recordCharge } from '../services/orders/orderRules.js';
+import { feeSnapshot, slaFor, recordCharge, sellerGstPlace } from '../services/orders/orderRules.js';
 
 /**
  * The seller side of the order lifecycle.
@@ -25,7 +25,10 @@ import { feeSnapshot, slaFor, recordCharge } from '../services/orders/orderRules
  * delivery-service is back.
  */
 
-const STOCK_RESERVATION = String(process.env.STOCK_RESERVATION || 'false').toLowerCase() === 'true';
+// Stock is taken when an order arrives and given back if it is cancelled,
+// rejected or fails. STOCK_RESERVATION=false turns this off.
+const STOCK_RESERVATION = String(process.env.STOCK_RESERVATION || 'true').toLowerCase() !== 'false';
+const STOCK_RETURNING = ['cancelled', 'rejected', 'failed'];
 
 // ─────────────────────────────── helpers
 
@@ -58,29 +61,58 @@ async function moveOrder(orderNumber, to, set = {}) {
     return { order: { ...order, status: to }, changed: true };
 }
 
-/** Atomically takes stock for every line; puts it all back if any line is short. */
+/**
+ * Takes stock for every line, or none at all. A line with a variant (sku of
+ * a ProductCombination) takes from that variant; a simple product from its
+ * ProductMeta. Returns { ok, taken: [{ kind, sku?, product_id?, qty }] } or
+ * { ok: false, short } after putting back what it took.
+ */
 async function reserveStock(items) {
     const taken = [];
+    const undo = () => Promise.allSettled(taken.map((t) => putBack(t)));
     for (const item of items) {
         const qty = Number(item.qty) || 0;
         if (qty <= 0) continue;
-        const byCombination = item.sku
-            ? await ProductCombination.updateOne({ sku: item.sku, stock: { $gte: qty } }, { $inc: { stock: -qty } })
-            : { matchedCount: 0 };
-        let ok = byCombination.modifiedCount === 1;
-        let undo = () => ProductCombination.updateOne({ sku: item.sku }, { $inc: { stock: qty } });
-        if (!ok) {
-            const byMeta = await ProductMeta.updateOne({ product_id: item.productId, stock: { $gte: qty } }, { $inc: { stock: -qty } });
-            ok = byMeta.modifiedCount === 1;
-            undo = () => ProductMeta.updateOne({ product_id: item.productId }, { $inc: { stock: qty } });
+        if (item.sku) {
+            const r = await ProductCombination.updateOne({ sku: item.sku, stock: { $gte: qty } }, { $inc: { stock: -qty } });
+            if (r.modifiedCount === 1) { taken.push({ kind: 'combination', sku: item.sku, qty }); continue; }
+            // The variant exists but has too few: short (never take from another place).
+            if (await ProductCombination.exists({ sku: item.sku })) { await undo(); return { ok: false, short: item }; }
         }
-        if (!ok) {
-            await Promise.allSettled(taken.map((fn) => fn()));
-            return { ok: false, short: item };
-        }
-        taken.push(undo);
+        const m = await ProductMeta.updateOne({ product_id: item.productId, stock: { $gte: qty } }, { $inc: { stock: -qty } });
+        if (m.modifiedCount === 1) { taken.push({ kind: 'meta', product_id: item.productId, qty }); continue; }
+        await undo();
+        return { ok: false, short: item };
     }
-    return { ok: true };
+    return { ok: true, taken };
+}
+
+function putBack(t) {
+    return t.kind === 'combination'
+        ? ProductCombination.updateOne({ sku: t.sku }, { $inc: { stock: t.qty } })
+        : ProductMeta.updateOne({ product_id: t.product_id }, { $inc: { stock: t.qty } });
+}
+
+/**
+ * Gives an order's stock back, once: a cancelled, rejected or failed order.
+ * Only orders that took stock (stock.reserved) give any back; the flag is
+ * claimed atomically, so retries and two instances never return it twice.
+ */
+export async function releaseStock(order) {
+    // Read it fresh: callers may hold an older copy, or one without the stock field.
+    const fresh = order?._id ? await Order.findById(order._id, { stock: 1, order_number: 1 }).lean() : null;
+    if (!fresh?.stock?.reserved || fresh.stock.released_at) return { released: false };
+    const now = new Date();
+    const claim = await Order.updateOne(
+        { _id: order._id, 'stock.reserved': true, 'stock.released_at': null },
+        { $set: { 'stock.released_at': now } },
+    );
+    if (claim.modifiedCount !== 1) return { released: false };
+    const lines = Array.isArray(fresh.stock.lines) ? fresh.stock.lines : [];
+    const results = await Promise.allSettled(lines.map((t) => putBack(t)));
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    if (failed) console.error(`[orders] ${fresh.order_number}: ${failed} stock line(s) not given back`);
+    return { released: true, lines: lines.length };
 }
 
 // ─────────────────────────────── order.placed (from buyer-service)
@@ -126,18 +158,22 @@ export async function createSellerOrder(event) {
 
     let status = 'pending';
     let rejectReason = null;
+    let stockTaken = null;
     if (STOCK_RESERVATION) {
         const stock = await reserveStock(d.items || []);
         if (!stock.ok) {
             status = 'rejected';
             rejectReason = `out_of_stock:${stock.short.sku || stock.short.productId}`;
+        } else {
+            stockTaken = stock.taken;
         }
     }
 
-    // Marketplace fees, fixed now (the order keeps them even if the schedule changes).
+    // Oykloom's fees, fixed now (the order keeps them even if the schedule changes).
     let fees = null;
     try {
-        fees = await feeSnapshot(lines);
+        const place = await sellerGstPlace(d.seller_id);
+        fees = await feeSnapshot(lines, undefined, place);
         await OrderProduct.bulkWrite(lines.map((l, i) => ({
             updateOne: { filter: { _id: l._id }, update: { $set: { fees: fees.lines[i], weight_g: fees.lines[i].weight_g } } },
         })));
@@ -149,6 +185,8 @@ export async function createSellerOrder(event) {
     const order = await Order.create({
         _id: orderId,
         fees: fees ? { ...fees.totals, rates: fees.rates } : null,
+        // An out-of-stock rejection took nothing, so it gives nothing back.
+        stock: stockTaken ? { reserved: true, lines: stockTaken, released_at: null } : { reserved: false },
         dispatch_by: sla.dispatch_by,
         auto_cancel_at: sla.auto_cancel_at,
         order_number: d.order_number,
@@ -182,7 +220,8 @@ export async function createSellerOrder(event) {
  * Seller (or admin) moves an order. Returns { ok, status, error }.
  * Packing an order (ready_to_ship) automatically requests a driver.
  */
-export async function changeOrderStatus(order, to, { reason = null, by = 'seller', forceLocal = false, set = {} } = {}) {
+// by: seller | buyer | system | admin. chargeSeller: staff cancelled because of the seller (admin only).
+export async function changeOrderStatus(order, to, { reason = null, by = 'seller', forceLocal = false, set = {}, chargeSeller = false } = {}) {
     const from = order.status;
     if (!canTransition(from, to)) {
         return { ok: false, error: `Order is "${from}" and cannot be moved to "${to}"` };
@@ -198,7 +237,7 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
     }
     if (to === 'cancelled' || to === 'rejected') {
         fields.cancellation = { by, reason: reason || null, at: now };
-        if (by === 'seller') charge = 'seller_cancellation';
+        if (by === 'seller' || (by === 'admin' && chargeSeller)) charge = 'seller_cancellation';
         else if (by === 'system') charge = 'auto_cancellation';
     }
     if (to === 'delivered') fields.delivered_at = now;
@@ -206,12 +245,20 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
     if (res.modifiedCount !== 1) return { ok: false, error: 'Order was changed by someone else, refresh and try again' };
     order.status = to;
     for (const [k, v] of Object.entries(fields)) if (!k.includes('.')) order[k] = v;
+    // The charge first (money), then the stock goes back.
     let charged = null;
     if (charge) {
         try {
             charged = await recordCharge(plain(order), charge, reason);
         } catch (err) {
             console.error(`[orders] ${charge} charge for ${order.order_number} not recorded: ${err.message}`);
+        }
+    }
+    if (STOCK_RETURNING.includes(to)) {
+        try {
+            await releaseStock(plain(order));
+        } catch (err) {
+            console.error(`[orders] stock for ${order.order_number} not given back: ${err.message}`);
         }
     }
     await bus.publish(EVENTS.ORDER_STATUS_CHANGED, order.order_number, eventPayload(order, {
@@ -342,5 +389,28 @@ export async function applyDeliveryEvent(event) {
 
 export async function storeBehaviorEvent(event) {
     const doc = EJSON.deserialize(event.data.doc, { relaxed: false });
+    if (doc.event_type !== 'purchase' && await forgotten(doc)) return; // arrived after the visitor turned personalisation off
     await mongoose.connection.db.collection('userevents').replaceOne({ _id: doc._id }, doc, { upsert: true });
+}
+
+// Visitors who turned personalisation off: { _id: 'c:<customer>' | 'a:<anon id>', at }.
+const forgetKeys = (cid, aid) => [cid && `c:${cid}`, aid && `a:${aid}`].filter(Boolean);
+
+async function forgotten(doc) {
+    const keys = forgetKeys(doc.customer_id, doc.anon_id);
+    if (!keys.length) return false;
+    const hit = await mongoose.connection.db.collection('forgotten_visitors').findOne({ _id: { $in: keys }, at: { $gte: doc.created_at || new Date(0) } });
+    return Boolean(hit);
+}
+
+/** behavior.forgotten: delete this visitor's behaviour events (purchases stay; they are order records). */
+export async function forgetBehaviorEvents(event) {
+    const { customer_id: cid = null, anon_id: aid = null } = event.data || {};
+    const at = event.data?.at ? new Date(event.data.at) : new Date();
+    const keys = forgetKeys(cid, aid);
+    if (!keys.length) return;
+    const db = mongoose.connection.db;
+    await db.collection('forgotten_visitors').bulkWrite(keys.map((_id) => ({ updateOne: { filter: { _id }, update: { $max: { at } }, upsert: true } })));
+    const who = [cid && { customer_id: cid }, aid && { anon_id: aid }].filter(Boolean);
+    await db.collection('userevents').deleteMany({ $or: who, event_type: { $ne: 'purchase' }, created_at: { $lte: at } });
 }

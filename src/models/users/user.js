@@ -42,6 +42,13 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Staff stopped this seller's payouts (KYC, disputes, risk). Sales keep counting; nothing is paid until it is lifted.
+    payout_hold: {
+      on: { type: Boolean, default: false },
+      reason: { type: String, default: null },
+      by: { type: String, default: null },
+      at: { type: Date, default: null },
+    },
     remember_token: {
       type: String,
       default: null,

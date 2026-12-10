@@ -6,10 +6,13 @@ import SellerPayment from '../../models/earn/sellerPayment.js';
 import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
 import AdClick from '../../models/ads/adClick.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
-import { getPolicy } from '@oykloom/events';
+import User from '../../models/users/user.js';
+import { getPolicy, gstOn, sumGst } from '@oykloom/events';
+import { sellerGstPlace } from '../orders/orderRules.js';
 
-export const RETURN_FEE = getPolicy().returnPickupFee; // ₹ return pickup per returned item, taken from the payout
-export const PAYABLE = ['delivered', 'shipped'];
+// A sale is paid once delivered and the hold (15 days) has passed; a return
+// the seller rejected leaves the sale standing. Returns still open wait.
+export const PAYABLE = ['delivered', 'return_rejected'];
 const RETURNED = ['returned', 'refunded'];
 const IST = 330 * 60 * 1000;
 const money = (v) => Number(v) || 0;
@@ -19,8 +22,22 @@ const EMPTY = { net_amount: 0, order_amount: 0, marketplace_fees: 0, charges: 0,
 // A line's marketplace fees (fixed when the order was placed); lines from before fees existed have none.
 const feesOf = (line) => {
     const f = line.fees || {};
-    return { commission: money(f.commission), platform_fee: money(f.platform_fee), delivery_fee: money(f.delivery_fee), gst: money(f.gst), fees: money(f.fees) };
+    return {
+        commission: money(f.commission), platform_fee: money(f.platform_fee), delivery_fee: money(f.delivery_fee),
+        gst: money(f.gst), cgst: money(f.cgst), sgst: money(f.sgst), igst: money(f.igst), fees: money(f.fees),
+    };
 };
+
+// GST split of a fee recorded before splits existed: put it where it belongs now.
+const splitOf = (row, intra) => {
+    const gst = money(row.gst);
+    if (money(row.cgst) || money(row.sgst) || money(row.igst) || !gst) return { cgst: money(row.cgst), sgst: money(row.sgst), igst: money(row.igst), gst };
+    if (intra) { const cgst = round2(gst / 2); return { cgst, sgst: round2(gst - cgst), igst: 0, gst }; }
+    return { cgst: 0, sgst: 0, igst: gst, gst };
+};
+
+/** When a delivered order may be paid: hold days after delivery (older orders: their last update). */
+const deliveredAt = (order) => new Date(order.delivered_at || order.updatedAt || order.createdAt);
 
 /**
  * Creates the seller's next payout from order lines no earlier payout has
@@ -42,8 +59,16 @@ const feesOf = (line) => {
  *
  * Returns { busy: true } | { created: false, data } | { created: true, payment, data }.
  */
+/** The seller's payout hold, when staff put one on (Admin ▸ Sellers), else null. */
+export async function payoutHold(sellerId) {
+    const u = await User.findById(sellerId).select('payout_hold').lean();
+    return u?.payout_hold?.on ? u.payout_hold : null;
+}
+
 export async function calculatePayout(sellerId, { runKey = null } = {}) {
     const sid = new mongoose.Types.ObjectId(String(sellerId));
+    const hold = await payoutHold(sid);
+    if (hold) return { held: true, hold, created: false, data: EMPTY };
     const lock = createLease(mongoose.connection, `seller-service:payout:${sid}`, { ttlMs: 5 * 60 * 1000 });
     if (!(await lock.acquire())) return { busy: true };
     try {
@@ -62,15 +87,22 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             }
         }
 
+        const policy = getPolicy();
+        const place = await sellerGstPlace(sid, policy).catch(() => ({ intra: false }));
+        const holdMs = Math.max(0, Number(policy.payoutHoldDays) || 0) * 86400e3;
+        const now = Date.now();
+        const returnFee = Number(policy.returnPickupFee) || 0;
+
         const lines = await OrderProduct.find({ sellerId: sid, _id: { $nin: [...settledReturns] } }).lean();
         const orders = await Order.find(
             { _id: { $in: [...new Set(lines.map((l) => String(l.order_id)).filter((x) => mongoose.isValidObjectId(x)))] } },
-            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1 },
+            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1, delivered_at: 1 },
         ).lean();
         const orderOf = new Map(orders.map((o) => [String(o._id), o]));
 
         let orderAmount = 0;
         const feeTotals = { commission: 0, platform_fee: 0, delivery_fee: 0, gst: 0, fees: 0 };
+        const gstParts = [];
         let shipping = 0;
         let returnFees = 0;
         let sales = 0;
@@ -85,41 +117,46 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             const productRef = mongoose.isValidObjectId(line.productId) ? line.productId : undefined;
 
             const f = feesOf(line);
-            if (PAYABLE.includes(order.status) && !paidLines.has(id)) {
+            const due = deliveredAt(order).getTime() + holdMs <= now;
+            if (PAYABLE.includes(order.status) && !paidLines.has(id) && due) {
                 orderAmount += amount;
                 for (const k of Object.keys(feeTotals)) feeTotals[k] = round2(feeTotals[k] + f[k]);
+                gstParts.push(splitOf(f, place.intra));
                 shipping += money(line.shipping);
                 sales += 1;
                 entries.push({
                     order_id: order._id, product_id: productRef, order_product_id: line._id, amount,
                     fees: f, net: round2(amount - f.fees),
-                    status: order.status, delivery_date: order.updatedAt || order.createdAt, is_return: false,
+                    status: order.status, delivery_date: deliveredAt(order), is_return: false,
                 });
             } else if (RETURNED.includes(order.status)) {
-                // On a return the seller keeps nothing of the sale and gets the
-                // commission and platform fee (with their GST) back; the delivery
-                // fee and its GST stay with Oykloom (the parcel was delivered).
-                // Paid earlier: take back what was paid plus the kept fees.
+                // On a return the seller keeps nothing of the sale and gets
+                // Oykloom's fees (commission, platform fee, their GST) back.
+                // Orders from before 9 Dec 2026 also charged the seller for
+                // delivery: that fee and its GST stay with Oykloom.
+                // Paid earlier: take back what was paid plus any kept fees.
                 // Not paid yet: take back only the kept fees.
-                const refundedFees = round2((f.commission + f.platform_fee) * (1 + getPolicy().gstRate));
-                const keptFees = Math.max(0, round2(f.fees - refundedFees));
-                const takeBack = round2((paidLines.has(id) ? amount - f.fees : 0) + keptFees);
+                const keptFees = f.delivery_fee > 0 ? round2(f.delivery_fee * (1 + policy.gstRate)) : 0;
+                const takeBack = round2((paidLines.has(id) ? amount - f.fees : 0) + Math.min(keptFees, f.fees));
                 orderAmount -= takeBack;
-                returnFees += RETURN_FEE;
+                returnFees += returnFee;
                 returns += 1;
                 entries.push({
                     order_id: order._id, product_id: productRef, order_product_id: line._id, amount: -takeBack,
-                    status: 'returned', delivery_date: order.createdAt, is_return: true,
-                    return_date: order.updatedAt || order.createdAt, return_shipping_charge: RETURN_FEE,
+                    status: 'returned', delivery_date: order.delivered_at || order.createdAt, is_return: true,
+                    return_date: order.updatedAt || order.createdAt, return_shipping_charge: returnFee,
                 });
             }
         }
 
         if (!entries.length) return { created: false, data: EMPTY };
 
-        const afterFees = round2(orderAmount - feeTotals.fees + shipping - returnFees);
+        // The return pickup fee is an Oykloom service: GST on it too.
+        const returnFeeTax = gstOn(returnFees, place.intra, policy);
+        gstParts.push(returnFeeTax);
+        const afterFees = round2(orderAmount - feeTotals.fees + shipping - returnFees - returnFeeTax.gst);
         // Late-dispatch and cancellation charges, oldest first, as far as this payout covers them.
-        const unbilledCharges = await SellerCharge.find({ seller_id: sid, billed_payment_id: null, total: { $gt: 0 } }, { total: 1 })
+        const unbilledCharges = await SellerCharge.find({ seller_id: sid, billed_payment_id: null, total: { $gt: 0 } }, { total: 1, gst: 1, cgst: 1, sgst: 1, igst: 1 })
             .sort({ createdAt: 1 }).lean();
         let chargesTotal = 0;
         const billedCharges = [];
@@ -127,8 +164,10 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             if (round2(chargesTotal + c.total) > afterFees) break;
             chargesTotal = round2(chargesTotal + c.total);
             billedCharges.push(c._id);
+            gstParts.push(splitOf(c, place.intra));
         }
         const beforeAds = round2(afterFees - chargesTotal);
+        // Sponsored-listing clicks, with GST, as far as this payout covers them.
         const unbilled = await AdClick.find(
             { seller_id: sid, charge: { $gt: 0 }, billed_payment_id: null },
             { charge: 1 },
@@ -136,11 +175,15 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
         let adsCost = 0;
         const billed = [];
         for (const c of unbilled) {
-            if (round2(adsCost + c.charge) > beforeAds) break;
-            adsCost = round2(adsCost + c.charge);
+            const next = round2(adsCost + c.charge);
+            if (round2(next + gstOn(next, place.intra, policy).gst) > beforeAds) break;
+            adsCost = next;
             billed.push(c._id);
         }
-        const netAmount = round2(beforeAds - adsCost);
+        const adsTax = gstOn(adsCost, place.intra, policy);
+        gstParts.push(adsTax);
+        const gstTotals = sumGst(gstParts);
+        const netAmount = round2(beforeAds - adsCost - adsTax.gst);
 
         let payment;
         const session = await mongoose.startSession();
@@ -158,8 +201,12 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                     marketplace_fees: feeTotals.fees,
                     charges: chargesTotal,
                     ads_cost: adsCost,
+                    ads_gst: adsTax.gst,
                     shipping_charges: round2(shipping),
                     return_shipping_charges: returnFees,
+                    return_fee_gst: returnFeeTax.gst,
+                    gst: { cgst: gstTotals.cgst, sgst: gstTotals.sgst, igst: gstTotals.igst, total: gstTotals.gst },
+                    hold_days: policy.payoutHoldDays,
                     net_amount: netAmount,
                     orders: entries,
                     run_key: runKey || undefined,
@@ -209,10 +256,13 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                 charges_billed: billedCharges.length,
                 charges_left_unbilled: round2(unbilledCharges.reduce((t, c) => t + c.total, 0) - chargesTotal),
                 ads_cost: adsCost,
+                ads_gst: adsTax.gst,
+                gst: gstTotals,
                 ads_clicks_billed: billed.length,
                 ads_left_unbilled: round2(unbilled.reduce((t, c) => t + c.charge, 0) - adsCost),
                 shipping_charges: round2(shipping),
                 return_shipping_charges: returnFees,
+                return_fee_gst: returnFeeTax.gst,
                 order_count: sales,
                 return_count: returns,
             },
@@ -239,12 +289,13 @@ export function payoutRunKey(now = Date.now()) {
 /** One automatic run: every seller with delivered, shipped or returned orders. */
 export async function runPayouts(runKey) {
     const sellers = await Order.distinct('seller_id', { status: { $in: [...PAYABLE, ...RETURNED] } });
-    const result = { sellers: sellers.length, created: 0, busy: 0, failed: 0, net: 0 };
+    const result = { sellers: sellers.length, created: 0, busy: 0, held: 0, failed: 0, net: 0 };
     for (const sid of sellers) {
         if (!sid) continue;
         try {
             const r = await calculatePayout(sid, { runKey });
             if (r.busy) result.busy += 1;
+            else if (r.held) result.held += 1;
             else if (r.created) { result.created += 1; result.net = round2(result.net + r.data.net_amount); }
         } catch (err) {
             result.failed += 1;

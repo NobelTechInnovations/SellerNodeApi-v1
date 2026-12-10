@@ -75,6 +75,13 @@ const OrderSchema = new Schema({
     at: Date,
   },
   delivered_at: { type: Date, default: null },
+  // Stock taken when the order arrived; given back once if it is cancelled,
+  // rejected or fails. lines: where each unit came from (combination by sku, or product meta).
+  stock: {
+    reserved: { type: Boolean, default: false },
+    lines: { type: Schema.Types.Mixed, default: undefined },
+    released_at: { type: Date, default: null },
+  },
   cancellation: {
     by: String, // buyer | seller | system | admin
     reason: String,

@@ -19,6 +19,7 @@ import sellerModule from './src/modules/seller/index.js'; // /v1/seller → sell
 import partnerModule from './src/modules/partner/index.js'; // /v1/partner → partner apps (Oyklane)
 import { startPartnerWebhooks } from './src/modules/partner/webhooks.js';
 import { startListingReview } from './src/services/catalog/listingReview.js';
+import { startSettings } from './src/services/settings/platformSettings.js';
 
 const SERVICE = 'seller-service';
 const app = express();
@@ -40,6 +41,7 @@ app.locals.upload = upload;
 
 connectDB();
 startEvents();
+startSettings(); // fees and keys staff saved in the admin panel
 startPayoutScheduler(); // seller payouts every day (PAYOUT_SCHEDULE=off to stop)
 startSlaScheduler(); // same-day orders not shipped within 24 hours are cancelled (SLA_SCHEDULE=off to stop)
 startPartnerWebhooks(); // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)

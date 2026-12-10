@@ -14,6 +14,8 @@ import buyerRoutes from './routes/buyerRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import adminAuth from '../../middleware/adminAuth.js';
 import { getOverview } from './controllers/overviewController.js';
+import { getMoneySummary, getMoneyBySeller } from './controllers/controlController.js';
+import { requireAdminRole } from '../../middleware/adminAuth.js';
 import { productRoutes, customerRoutes } from './routes/catalogRoutes.js';
 
 const router = express.Router();
@@ -32,5 +34,9 @@ router.use('/staff', staffRoutes);
 router.use('/buyers', buyerRoutes);
 router.use('/settings', settingsRoutes);
 router.get('/overview', adminAuth, getOverview);
+// Admin ▸ Money (owners, admins and managers; support staff do not see money).
+const moneyStaff = requireAdminRole('super_admin', 'admin', 'manager');
+router.get('/reports/money', adminAuth, moneyStaff, getMoneySummary);
+router.get('/reports/money/sellers', adminAuth, moneyStaff, getMoneyBySeller);
 
 export default router;

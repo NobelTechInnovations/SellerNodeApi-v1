@@ -1,0 +1,213 @@
+import mongoose from 'mongoose';
+import {
+    EVENTS,
+    POLICY_FIELDS,
+    INTEGRATIONS,
+    createSettingsSync,
+    getPolicy,
+    policyOverrides,
+    policyValues,
+    validatePolicyInput,
+    settingsSecretReady,
+    sealSettings,
+    openSettings,
+    validateIntegration,
+    integrationView,
+    setIntegrationSettings,
+    BUSINESS_FIELDS,
+    validateBusinessInput,
+    businessDetails,
+    businessMissing,
+} from '@oykloom/events';
+import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
+import { bus } from '../../events/bus.js';
+import Category from '../../models/products/category.js';
+import { sendEmail } from '../messaging/email.js';
+
+/*
+ * Settings ▸ Fees, Settings ▸ Keys and Settings ▸ Business in the admin panel.
+ *
+ * seller-service is where staff save them: collection platform_settings in the
+ * seller DB, { _id: 'fees', values }, { _id: 'integrations', sealed } and
+ * { _id: 'business', values }. Every
+ * save is also sent to the other services (settings.updated), which keep their
+ * own copy (packages/events settingsSync.js). Keys are sealed with
+ * SETTINGS_SECRET and are never sent back to a browser, only masked.
+ */
+
+const sync = createSettingsSync({ db: { collection: (name) => mongoose.connection.db.collection(name) } });
+const syncer = () => sync;
+
+export class SettingsError extends Error {
+    constructor(status, message, errors = null) {
+        super(message);
+        this.status = status;
+        this.errors = errors;
+    }
+}
+
+/** Loads the saved settings once connected, then every minute (other instances may save). */
+export function startSettings({ logger = console } = {}) {
+    const go = () => {
+        syncer().start();
+        logger.log?.('[settings] fees and keys loaded from platform_settings');
+    };
+    if (mongoose.connection.readyState === 1) go();
+    else mongoose.connection.once('connected', go);
+}
+
+const collection = () => mongoose.connection.db.collection('platform_settings');
+
+async function publish(section, payload, version) {
+    await bus.publish(EVENTS.SETTINGS_UPDATED, section, { section, ...payload, version });
+}
+
+// ─────────────────────────────── fees
+
+/** Top-level categories (departments), for commission by department. */
+async function departments() {
+    const rows = await Category.find({ $or: [{ parent: null }, { parent: { $exists: false } }] }, { name: 1 }).sort({ name: 1 }).lean();
+    return [...new Set(rows.map((c) => c.name).filter(Boolean))];
+}
+
+export async function feeSettingsView() {
+    const doc = await collection().findOne({ _id: 'fees' });
+    return {
+        values: policyValues(getPolicy()),
+        saved: policyOverrides(),
+        fields: POLICY_FIELDS,
+        departments: await departments(),
+        gst_state: { code: getPolicy().gstStateCode, name: getPolicy().gstStateName },
+        updated_at: doc?.updated_at || null,
+        updated_by: doc?.updated_by || null,
+    };
+}
+
+export async function saveFeeSettings(input = {}, staffId = null) {
+    const { values: changed, errors } = validatePolicyInput(input);
+    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    if (!Object.keys(changed).length) throw new SettingsError(400, 'Nothing to save.');
+    // Fields not sent keep what was saved before.
+    const doc = await collection().findOne({ _id: 'fees' });
+    const values = { ...(doc?.values || {}), ...changed };
+    const version = Date.now();
+    await syncer().save('fees', values, version);
+    await collection().updateOne({ _id: 'fees' }, { $set: { updated_by: staffId ? String(staffId) : null } });
+    await publish('fees', { values }, version);
+    return feeSettingsView();
+}
+
+// ─────────────────────────────── business details (footer and policy pages)
+
+export async function businessSettingsView() {
+    const doc = await collection().findOne({ _id: 'business' });
+    const values = businessDetails(doc?.values || {});
+    return {
+        values,
+        fields: Object.entries(BUSINESS_FIELDS).map(([key, f]) => ({ key, label: f.label, hint: f.hint || null, max: f.max, lines: Boolean(f.lines), needed: Boolean(f.needed) })),
+        missing: businessMissing(values),
+        updated_at: doc?.updated_at || null,
+        updated_by: doc?.updated_by || null,
+    };
+}
+
+export async function saveBusinessSettings(input = {}, staffId = null) {
+    const { values: changed, errors } = validateBusinessInput(input, { gstStateCode: getPolicy().gstStateCode });
+    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    if (!Object.keys(changed).length) throw new SettingsError(400, 'Nothing to save.');
+    const doc = await collection().findOne({ _id: 'business' });
+    const values = { ...(doc?.values || {}), ...changed };
+    const version = Date.now();
+    await syncer().save('business', values, version);
+    await collection().updateOne({ _id: 'business' }, { $set: { updated_by: staffId ? String(staffId) : null } });
+    await publish('business', { values }, version);
+    return businessSettingsView();
+}
+
+// ─────────────────────────────── keys (integrations)
+
+async function sealedNow() {
+    const doc = await collection().findOne({ _id: 'integrations' });
+    return { sealed: doc?.sealed || {}, meta: doc?.meta || {} };
+}
+
+export async function integrationsView() {
+    const { sealed, meta } = await sealedNow();
+    const sections = Object.entries(INTEGRATIONS).map(([id, def]) => {
+        const values = sealed[id] ? openSettings(sealed[id]) : null;
+        return {
+            id,
+            label: def.label,
+            fields: Object.entries(def.fields).map(([key, f]) => ({ key, label: f.label, secret: Boolean(f.secret), required: Boolean(f.required), options: f.options || null, default: f.default ?? null })),
+            configured: Boolean(values),
+            // a key is stored but SETTINGS_SECRET changed: staff must enter it again
+            unreadable: Boolean(sealed[id] && !values),
+            values: values ? integrationView(id, values) : null,
+            updated_at: meta[id]?.updated_at || null,
+        };
+    });
+    return { secret_ready: settingsSecretReady(), sections };
+}
+
+async function storeSealed(sealed, metaPatch) {
+    const version = Date.now();
+    await syncer().save('integrations', sealed, version);
+    if (metaPatch) await collection().updateOne({ _id: 'integrations' }, { $set: metaPatch });
+    await publish('integrations', { sealed }, version);
+}
+
+export async function saveIntegration(section, input = {}, staffId = null) {
+    if (!INTEGRATIONS[section]) throw new SettingsError(404, 'Unknown key section');
+    if (!settingsSecretReady()) throw new SettingsError(503, 'The server needs SETTINGS_SECRET (the same long random value in every service’s .env) before keys can be saved.');
+    const { sealed } = await sealedNow();
+    const previous = sealed[section] ? openSettings(sealed[section]) || {} : {};
+    const { values, errors } = validateIntegration(section, input, previous);
+    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    const next = { ...sealed, [section]: sealSettings(values) };
+    await storeSealed(next, { [`meta.${section}`]: { updated_at: new Date(), updated_by: staffId ? String(staffId) : null } });
+    return integrationsView();
+}
+
+export async function clearIntegration(section, staffId = null) {
+    if (!INTEGRATIONS[section]) throw new SettingsError(404, 'Unknown key section');
+    const { sealed } = await sealedNow();
+    if (!sealed[section]) return integrationsView();
+    const next = { ...sealed };
+    delete next[section];
+    await storeSealed(next, { [`meta.${section}`]: { updated_at: new Date(), updated_by: staffId ? String(staffId) : null, cleared: true } });
+    return integrationsView();
+}
+
+/**
+ * Sends a real test with the saved keys: a WhatsApp or SMS code to a phone,
+ * or an email. PayU has no test call; a test order shows it works.
+ */
+export async function testIntegration(section, { to } = {}) {
+    const { sealed } = await sealedNow();
+    const values = sealed[section] ? openSettings(sealed[section]) : null;
+    if (!values) throw new SettingsError(400, 'Save the keys first.');
+    if (section === 'whatsapp') {
+        if (!to) throw new SettingsError(400, 'Enter a phone number to send the test to.');
+        const r = await withValues(sealed, () => sendWhatsAppOtp(to, '123456'));
+        return { ok: r.sent, detail: r.sent ? 'Test code 123456 sent on WhatsApp.' : `Not sent (${r.reason}).` };
+    }
+    if (section === 'msg91') {
+        if (!to) throw new SettingsError(400, 'Enter a phone number to send the test to.');
+        const r = await sendSmsOtp(to, '123456', { authKey: values.auth_key, templateId: values.template_id });
+        return { ok: r.sent, detail: r.sent ? 'Test code 123456 sent by SMS.' : `Not sent (${r.message || r.reason}).` };
+    }
+    if (section === 'smtp') {
+        if (!to) throw new SettingsError(400, 'Enter an email address to send the test to.');
+        const r = await sendEmail({ to, subject: 'Oykloom test email', text: 'This is a test from Oykloom admin settings. Email works.' }, {
+            host: values.host, port: Number(values.port), secure: values.secure === 'yes', user: values.user, password: values.password, fromEmail: values.from_email, fromName: values.from_name,
+        });
+        return { ok: r.sent, detail: r.sent ? `Test email sent to ${to}.` : `Not sent (${r.message || r.reason}).` };
+    }
+    return { ok: true, detail: 'Saved. Place a small test order with online payment to check PayU.' };
+}
+
+// WhatsApp reads its keys from the applied settings; a test uses the saved ones before the minute's reload.
+function withValues(sealed, fn) {
+    setIntegrationSettings(sealed);
+    return fn();
+}
