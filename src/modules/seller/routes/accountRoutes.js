@@ -5,6 +5,7 @@ import {
   addBankDetails,
   removeBankDetails,
   updateBusinessDetails,
+  updateCustomerCare,
   updateCommunicationPreferences,
   addWarehouseLocation,
   updateWarehouseLocation,
@@ -36,6 +37,7 @@ router.delete('/warehouse/:warehouse_id', deleteWarehouseLocation);
 
 // Update business details 
 router.put('/business-details', updateBusinessDetails);
+router.put('/customer-care', updateCustomerCare);
 
 // Update communication preferences
 router.put('/communication-preferences', updateCommunicationPreferences);

@@ -4,6 +4,7 @@ import { startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
 import { storeBuyerAccount } from './customerEvents.js';
+import { storeComplaint } from './complaintEvents.js';
 
 let catalogPublisher = null;
 
@@ -52,6 +53,13 @@ export function startEvents() {
         group: 'customers',
         topics: [TOPICS.CUSTOMERS],
         handlers: { [EVENTS.CUSTOMER_UPSERTED]: storeBuyerAccount },
+    });
+
+    // Buyer complaints → Admin ▸ Complaints.
+    bus.subscribe({
+        group: 'support',
+        topics: [TOPICS.SUPPORT],
+        handlers: { [EVENTS.COMPLAINT_FILED]: storeComplaint },
     });
 }
 

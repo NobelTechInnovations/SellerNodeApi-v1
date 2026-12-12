@@ -254,6 +254,28 @@ export const updateBankDetails = async (req, res) => {
   }
 };
 
+// PUT /v1/seller/accounts/customer-care { support_phone, support_email }
+// What buyers see on the product page to reach the seller. Sellers can change
+// these themselves (the rest of the business details go through support).
+export const updateCustomerCare = async (req, res) => {
+  try {
+    const phone = String(req.body?.support_phone ?? '').replace(/\s+/g, ' ').trim();
+    const email = String(req.body?.support_email ?? '').trim().toLowerCase();
+    if (phone && !/^\+?[0-9][0-9 -]{7,15}[0-9]$/.test(phone)) return res.status(400).json({ success: false, message: 'Enter a customer care phone number (digits, spaces, + or -)' });
+    if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120)) return res.status(400).json({ success: false, message: 'Enter a valid customer care email' });
+    if (!phone && !email) return res.status(400).json({ success: false, message: 'Give buyers at least a phone number or an email' });
+    const business = await SellerBusinessDetails.findOneAndUpdate(
+      { seller_id: req.user._id },
+      { $set: { support_phone: phone || null, support_email: email || null } },
+      { new: true },
+    ).lean();
+    if (!business) return res.status(404).json({ success: false, message: 'Add your business details first' });
+    return res.status(200).json({ success: true, message: 'Customer care details saved', data: { support_phone: business.support_phone, support_email: business.support_email } });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: 'Failed to save customer care details', error: error.message });
+  }
+};
+
 // Update business details
 export const updateBusinessDetails = async (req, res) => {
   try {

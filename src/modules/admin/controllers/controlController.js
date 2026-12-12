@@ -30,7 +30,7 @@ const CSV_COLUMNS = [
   ['name', 'Seller'], ['phone', 'Phone'], ['gstin', 'GSTIN'], ['pan', 'PAN'], ['gst_type', 'GST type'],
   ['orders', 'Orders'], ['cancelled', 'Cancelled'], ['gmv', 'Sales (₹)'], ['commission', 'Commission (₹)'],
   ['platform_fee', 'Platform fee (₹)'], ['charges', 'Charges (₹)'], ['cgst', 'CGST (₹)'], ['sgst', 'SGST (₹)'],
-  ['igst', 'IGST (₹)'], ['fees_total', 'Fees incl. GST (₹)'], ['ad_clicks', 'Ad clicks'], ['ads', 'Ads (₹)'],
+  ['igst', 'IGST (₹, fees, charges and ads)'], ['fees_total', 'Fees, charges and ads incl. GST (₹)'], ['ad_clicks', 'Ad clicks'], ['ads', 'Ads (₹)'], ['ads_gst', 'GST on ads (₹)'],
   ['payouts_paid', 'Paid out (₹)'], ['payouts_pending', 'Payouts owed (₹)'],
 ];
 const cell = (v) => {
@@ -47,7 +47,7 @@ export const getMoneyBySeller = async (req, res) => {
       const lines = [CSV_COLUMNS.map(([, h]) => cell(h)).join(',')];
       for (const r of data.rows) lines.push(CSV_COLUMNS.map(([k]) => cell(r[k])).join(','));
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="oykloom-sellers-${data.range.from}-to-${data.range.to}.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="oykloom-sellers-${data.basis}-${data.range.from}-to-${data.range.to}.csv"`);
       return res.send(`﻿${lines.join('\n')}\n`);
     }
     return res.json({ success: true, data });

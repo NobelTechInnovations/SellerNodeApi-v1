@@ -5,6 +5,9 @@ const sellerBusinessDetailsSchema = new mongoose.Schema({
   business_name: { type: String, required: true },
   business_address: { type: String },
   pincode: { type: String },
+  // Customer care buyers see on the product page (Consumer Protection (E-Commerce) Rules, 2020)
+  support_phone: { type: String },
+  support_email: { type: String },
   business_identity_number: { type: String },
   business_identity_type: { type: String },
   currency: { type: String },

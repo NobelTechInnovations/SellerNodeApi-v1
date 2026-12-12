@@ -186,10 +186,12 @@ export async function testIntegration(section, { to } = {}) {
     const { sealed } = await sealedNow();
     const values = sealed[section] ? openSettings(sealed[section]) : null;
     if (!values) throw new SettingsError(400, 'Save the keys first.');
-    if (section === 'whatsapp') {
+    if (section === 'whatsapp' || section === 'zoho_whatsapp') {
         if (!to) throw new SettingsError(400, 'Enter a phone number to send the test to.');
-        const r = await withValues(sealed, () => sendWhatsAppOtp(to, '123456'));
-        return { ok: r.sent, detail: r.sent ? 'Test code 123456 sent on WhatsApp.' : `Not sent (${r.reason}).` };
+        // Test only this section's sender: apply just it, then restore the full set.
+        const only = { [section]: sealed[section] };
+        const r = await withValues(only, () => sendWhatsAppOtp(to, '123456')).finally(() => setIntegrationSettings(sealed));
+        return { ok: r.sent, detail: r.sent ? `Test code 123456 sent on WhatsApp${r.provider === 'zoho' ? ' via Zoho' : ''}.` : `Not sent (${r.reason}).` };
     }
     if (section === 'msg91') {
         if (!to) throw new SettingsError(400, 'Enter a phone number to send the test to.');

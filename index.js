@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { ensureTtlIndex, behaviorRetentionDays } from '@oykloom/events';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -42,6 +43,12 @@ app.locals.upload = upload;
 connectDB();
 startEvents();
 startSettings(); // fees and keys staff saved in the admin panel
+
+// Buyer behaviour (userevents) expires after the period the Privacy page states.
+const keepBehaviour = () => ensureTtlIndex(mongoose.connection.db, 'userevents', 'created_at', behaviorRetentionDays())
+    .catch((err) => console.warn(`[retention] userevents TTL not set: ${err.message}`));
+if (mongoose.connection.readyState === 1) keepBehaviour();
+else mongoose.connection.once('connected', keepBehaviour);
 startPayoutScheduler(); // seller payouts every day (PAYOUT_SCHEDULE=off to stop)
 startSlaScheduler(); // same-day orders not shipped within 24 hours are cancelled (SLA_SCHEDULE=off to stop)
 startPartnerWebhooks(); // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)

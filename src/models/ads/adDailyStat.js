@@ -11,6 +11,7 @@ const adDailyStatSchema = new Schema({
   impressions: { type: Number, default: 0 },
   clicks: { type: Number, default: 0 },          // every click event received
   charged_clicks: { type: Number, default: 0 },  // clicks that cost money
+  invalid_clicks: { type: Number, default: 0 },  // flagged as bot-like (not in clicks, never charged)
   spend: { type: Number, default: 0 },           // ₹
 }, { timestamps: true });
 

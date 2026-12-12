@@ -7,7 +7,7 @@ import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
 import AdClick from '../../models/ads/adClick.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
 import User from '../../models/users/user.js';
-import { getPolicy, gstOn, sumGst } from '@oykloom/events';
+import { getPolicy, gstOn, sumGst, withholdingFor } from '@oykloom/events';
 import { sellerGstPlace } from '../orders/orderRules.js';
 
 // A sale is paid once delivered and the hold (15 days) has passed; a return
@@ -107,6 +107,9 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
         let returnFees = 0;
         let sales = 0;
         let returns = 0;
+        // Bases for GST TCS / income-tax TDS (off unless staff turn them on).
+        let grossSales = 0;
+        let netTaxableSales = 0;
         const entries = [];
         for (const line of lines) {
             const id = String(line._id);
@@ -120,6 +123,8 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             const due = deliveredAt(order).getTime() + holdMs <= now;
             if (PAYABLE.includes(order.status) && !paidLines.has(id) && due) {
                 orderAmount += amount;
+                grossSales += amount;
+                netTaxableSales += Math.max(0, amount - money(line.tax));
                 for (const k of Object.keys(feeTotals)) feeTotals[k] = round2(feeTotals[k] + f[k]);
                 gstParts.push(splitOf(f, place.intra));
                 shipping += money(line.shipping);
@@ -139,6 +144,8 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                 const keptFees = f.delivery_fee > 0 ? round2(f.delivery_fee * (1 + policy.gstRate)) : 0;
                 const takeBack = round2((paidLines.has(id) ? amount - f.fees : 0) + Math.min(keptFees, f.fees));
                 orderAmount -= takeBack;
+                // A sale paid earlier and now returned comes off this payout's TCS base.
+                if (paidLines.has(id)) netTaxableSales -= Math.max(0, amount - money(line.tax));
                 returnFees += returnFee;
                 returns += 1;
                 entries.push({
@@ -183,7 +190,12 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
         const adsTax = gstOn(adsCost, place.intra, policy);
         gstParts.push(adsTax);
         const gstTotals = sumGst(gstParts);
-        const netAmount = round2(beforeAds - adsCost - adsTax.gst);
+        // GST TCS (s.52) and TDS (194-O): zero unless switched on in Settings ▸ Fees
+        // after Oykloom's CA confirms. Never more than what is left to pay.
+        const held = withholdingFor({ netTaxableSales: round2(netTaxableSales), grossSales: round2(grossSales), intra: place.intra }, policy);
+        const afterAds = round2(beforeAds - adsCost - adsTax.gst);
+        const withheld = round2(Math.min(held.total, Math.max(0, afterAds)));
+        const netAmount = round2(afterAds - withheld);
 
         let payment;
         const session = await mongoose.startSession();
@@ -207,6 +219,9 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                     return_fee_gst: returnFeeTax.gst,
                     gst: { cgst: gstTotals.cgst, sgst: gstTotals.sgst, igst: gstTotals.igst, total: gstTotals.gst },
                     hold_days: policy.payoutHoldDays,
+                    tcs: withheld ? { ...held.tcs, base: round2(netTaxableSales) } : undefined,
+                    tds: withheld ? { ...held.tds, base: round2(grossSales) } : undefined,
+                    withheld_total: withheld,
                     net_amount: netAmount,
                     orders: entries,
                     run_key: runKey || undefined,
@@ -263,6 +278,8 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                 shipping_charges: round2(shipping),
                 return_shipping_charges: returnFees,
                 return_fee_gst: returnFeeTax.gst,
+                tcs: held.tcs,
+                tds: held.tds,
                 order_count: sales,
                 return_count: returns,
             },

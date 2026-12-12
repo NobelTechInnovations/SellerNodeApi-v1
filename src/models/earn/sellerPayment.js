@@ -28,6 +28,23 @@ const sellerPaymentSchema = new Schema({
   ads_gst: { type: Number, default: 0 }, // GST on ads_cost
   return_fee_gst: { type: Number, default: 0 }, // GST on return_shipping_charges
   hold_days: { type: Number, default: null }, // sales paid this many days after delivery
+  // Tax withheld for the government (only when switched on in Settings ▸ Fees, after the CA confirms):
+  // GST TCS (section 52) on the net taxable sales, income-tax TDS (194-O) on gross sales.
+  tcs: { cgst: Number, sgst: Number, igst: Number, total: Number, rate: Number, base: Number },
+  tds: { amount: Number, rate: Number, base: Number },
+  withheld_total: { type: Number, default: 0 }, // what actually came off net_amount (capped at what was left)
+  // Manual bank transfer recorded by staff when marking the payout paid (no payout API connected).
+  bank_transfer: {
+    utr: String,            // bank's unique transaction reference
+    bank_reference: String, // the bank's own reference / batch id, if any
+    mode: { type: String, enum: ['NEFT', 'RTGS', 'IMPS', 'UPI', 'OTHER'] },
+    paid_on: Date,
+    from_account: String,   // Oykloom's account it was sent from (last digits)
+    note: String,
+    by: String,
+    by_name: String,
+    at: Date,
+  },
   charges: { type: Number, default: 0 }, // late-dispatch and cancellation charges
   ads_cost: { type: Number, default: 0 }, // Amount spent on ads
   referral_earnings: { type: Number, default: 0 }, // Earnings from referrals
@@ -57,6 +74,7 @@ const sellerPaymentSchema = new Schema({
 sellerPaymentSchema.index({ seller_id: 1, payment_date: -1 });
 sellerPaymentSchema.index({ 'orders.order_id': 1 });
 sellerPaymentSchema.index({ payout_status: 1 });
+sellerPaymentSchema.index({ 'bank_transfer.utr': 1 }, { sparse: true });
 // a seller gets at most one payout per automatic run
 sellerPaymentSchema.index({ seller_id: 1, run_key: 1 }, { unique: true, partialFilterExpression: { run_key: { $type: 'string' } } });
 

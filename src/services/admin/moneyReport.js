@@ -8,7 +8,8 @@ import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 
 /*
- * Admin ▸ Money: what moved through the marketplace in a date range, from the
+ * Admin ▸ Money: what moved through the marketplace in a date range (by the
+ * day orders were placed, or with ?basis=delivered the day they were delivered), from the
  * amounts fixed on each order when it was placed (order.fees, extra.fees), the
  * seller charges, the ad clicks and the payouts. Each block says which date
  * it counts by. Dates are Indian days (IST).
@@ -29,6 +30,19 @@ export class ReportError extends Error {
 
 const istDay = (d) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Which date an order counts by: 'placed' (createdAt, the default) or
+ * 'delivered' (delivered_at: only delivered orders, the basis for revenue
+ * once goods reach the buyer and for the payout clock).
+ */
+export function basisOf(query = {}) {
+    return query.basis === 'delivered' ? 'delivered' : 'placed';
+}
+const orderMatch = (basis, between) => (basis === 'delivered'
+    ? { delivered_at: between }
+    : { createdAt: between });
+const orderDate = (basis) => (basis === 'delivered' ? '$delivered_at' : '$createdAt');
 
 /** { from, to } as YYYY-MM-DD (default: the last 30 days) → the range as Dates. */
 export function rangeOf({ from, to } = {}) {
@@ -71,7 +85,8 @@ const rounded = (obj) => Object.fromEntries(Object.entries(obj || {}).map(([k, v
 
 export async function moneySummary(query = {}) {
     const r = rangeOf(query);
-    const placed = { createdAt: { $gte: r.start, $lte: r.end } };
+    const basis = basisOf(query);
+    const placed = orderMatch(basis, { $gte: r.start, $lte: r.end });
     const policy = getPolicy();
     const holdSince = new Date(Date.now() - policy.payoutHoldDays * DAY);
 
@@ -97,7 +112,7 @@ export async function moneySummary(query = {}) {
             { $match: placed },
             {
                 $group: {
-                    _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: IST } },
+                    _id: { $dateToString: { format: '%Y-%m-%d', date: orderDate(basis), timezone: IST } },
                     orders: { $sum: 1 },
                     gmv: sumIf(isLive, gross),
                     fees: sumIf(isLive, n('$fees.fees')),
@@ -111,7 +126,19 @@ export async function moneySummary(query = {}) {
         ]),
         AdClick.aggregate([
             { $match: { createdAt: { $gte: r.start, $lte: r.end } } },
-            { $group: { _id: null, clicks: { $sum: 1 }, charged: sumIf({ $gt: ['$charge', 0] }, 1), cost: { $sum: n('$charge') } } },
+            {
+                $group: {
+                    _id: null,
+                    clicks: { $sum: 1 },
+                    charged: sumIf({ $gt: ['$charge', 0] }, 1),
+                    cost: { $sum: n('$charge') },
+                    cgst: { $sum: n('$gst.cgst') },
+                    sgst: { $sum: n('$gst.sgst') },
+                    igst: { $sum: n('$gst.igst') },
+                    // charged clicks from before the split was stored
+                    unsplit_cost: sumIf({ $and: [{ $gt: ['$charge', 0] }, { $not: [{ $gt: [n('$gst.total'), 0] }] }] }, n('$charge')),
+                },
+            },
         ]),
         SellerPayment.aggregate([
             { $match: { payment_date: { $gte: r.start, $lte: r.end } } },
@@ -145,6 +172,10 @@ export async function moneySummary(query = {}) {
 
     return {
         range: { from: r.from, to: r.to },
+        basis,
+        basis_note: basis === 'delivered'
+            ? 'Orders and daily figures count by the day they were delivered (only delivered orders). Charges, ads and payouts count by their own dates.'
+            : 'Orders and daily figures count by the day they were placed. Charges, ads and payouts count by their own dates.',
         gst_state: { code: policy.gstStateCode, name: policy.gstStateName },
         payout_hold_days: policy.payoutHoldDays,
         orders: {
@@ -179,7 +210,13 @@ export async function moneySummary(query = {}) {
             gst: { cgst: sumOf(chargeRows, 'cgst'), sgst: sumOf(chargeRows, 'sgst'), igst: sumOf(chargeRows, 'igst') },
             total: sumOf(chargeRows, 'total'),
         },
-        ads: { clicks: a.clicks || 0, charged_clicks: a.charged || 0, cost: a.cost || 0 },
+        ads: {
+            clicks: a.clicks || 0,
+            charged_clicks: a.charged || 0,
+            cost: a.cost || 0,
+            gst: { cgst: a.cgst || 0, sgst: a.sgst || 0, igst: a.igst || 0, total: round2((a.cgst || 0) + (a.sgst || 0) + (a.igst || 0)) },
+            unsplit_cost: a.unsplit_cost || 0,
+        },
         payouts: {
             completed: payoutBy.completed || null,
             pending: payoutBy.pending || null,
@@ -194,10 +231,11 @@ export async function moneySummary(query = {}) {
 /** One row per seller: sales, Oykloom's fees with the GST split, charges, ads and payouts (for GST invoices and reconciliation). */
 export async function moneyBySeller(query = {}) {
     const r = rangeOf(query);
+    const basis = basisOf(query);
     const between = { $gte: r.start, $lte: r.end };
     const [orders, charges, ads, payouts] = await Promise.all([
         Order.aggregate([
-            { $match: { createdAt: between, seller_id: { $ne: null } } },
+            { $match: { ...orderMatch(basis, between), seller_id: { $ne: null } } },
             {
                 $group: {
                     _id: '$seller_id',
@@ -214,7 +252,7 @@ export async function moneyBySeller(query = {}) {
         ]),
         AdClick.aggregate([
             { $match: { createdAt: between } },
-            { $group: { _id: '$seller_id', clicks: { $sum: 1 }, cost: { $sum: n('$charge') } } },
+            { $group: { _id: '$seller_id', clicks: { $sum: 1 }, cost: { $sum: n('$charge') }, cgst: { $sum: n('$gst.cgst') }, sgst: { $sum: n('$gst.sgst') }, igst: { $sum: n('$gst.igst') } } },
         ]),
         SellerPayment.aggregate([
             { $match: { payment_date: between } },
@@ -251,17 +289,18 @@ export async function moneyBySeller(query = {}) {
             gmv: ord.gmv || 0,
             commission: ord.commission || 0,
             platform_fee: ord.platform_fee || 0,
-            cgst: (ord.cgst || 0) + (ch.cgst || 0),
-            sgst: (ord.sgst || 0) + (ch.sgst || 0),
-            igst: (ord.igst || 0) + (ch.igst || 0),
+            cgst: (ord.cgst || 0) + (ch.cgst || 0) + (ad.cgst || 0),
+            sgst: (ord.sgst || 0) + (ch.sgst || 0) + (ad.sgst || 0),
+            igst: (ord.igst || 0) + (ch.igst || 0) + (ad.igst || 0),
             charges: ch.amount || 0,
             ad_clicks: ad.clicks || 0,
             ads: ad.cost || 0,
-            fees_total: (ord.seller_fees || 0) + (ch.total || 0),
+            ads_gst: (ad.cgst || 0) + (ad.sgst || 0) + (ad.igst || 0),
+            fees_total: (ord.seller_fees || 0) + (ch.total || 0) + (ad.cost || 0) + (ad.cgst || 0) + (ad.sgst || 0) + (ad.igst || 0),
             payouts_paid: pay.paid || 0,
             payouts_pending: pay.pending || 0,
         });
     });
     rows.sort((x, y) => y.gmv - x.gmv || y.fees_total - x.fees_total);
-    return { range: { from: r.from, to: r.to }, rows };
+    return { range: { from: r.from, to: r.to }, basis, rows };
 }

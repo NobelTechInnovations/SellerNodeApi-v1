@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
-import { createLease } from '@oykloom/events';
+import { createLease, gstOn } from '@oykloom/events';
+import { sellerGstPlace } from '../orders/orderRules.js';
 import AdCampaign from '../../models/ads/adCampaign.js';
 import AdDailyStat from '../../models/ads/adDailyStat.js';
 import AdClick from '../../models/ads/adClick.js';
@@ -118,12 +119,23 @@ export async function recordClick(event) {
     let charge = 0;
     let reason = null;
     const status = effectiveStatus(campaign, clickedAt);
-    if (status === 'paused' || status === 'ended' || status === 'scheduled') {
+    if (d.suspect) {
+        // buyer-service flagged it (bot-like, burst, reused or misdirected token): kept, never charged.
+        reason = 'invalid_click';
+    } else if (status === 'paused' || status === 'ended' || status === 'scheduled') {
         reason = status === 'scheduled' ? 'paused' : status;
     } else {
         const left = round2(campaign.daily_budget - await spentOn(campaign._id, date));
         if (left <= 0) reason = 'budget';
         else charge = round2(Math.min(price, campaign.cpc_bid, left));
+    }
+
+    // GST on this click's charge, split by where the seller is (stored, so reports never guess).
+    let gst = { cgst: 0, sgst: 0, igst: 0, total: 0, state_code: null };
+    if (charge > 0) {
+        const place = await sellerGstPlace(campaign.seller_id).catch(() => ({ intra: false, state_code: null }));
+        const t = gstOn(charge, place.intra);
+        gst = { cgst: t.cgst, sgst: t.sgst, igst: t.igst, total: t.gst, state_code: place.state_code || null };
     }
 
     const session = await mongoose.startSession();
@@ -142,13 +154,15 @@ export async function recordClick(event) {
                 bid,
                 price,
                 charge,
+                gst,
                 not_charged_reason: reason,
+                invalid_reason: d.suspect ? String(d.suspect).slice(0, 40) : null,
                 date,
                 clicked_at: clickedAt,
             }], { session });
             await bumpStat(
                 { campaign_id: campaign._id, product_id: productId, date },
-                { clicks: 1, charged_clicks: charge > 0 ? 1 : 0, spend: charge },
+                d.suspect ? { invalid_clicks: 1 } : { clicks: 1, charged_clicks: charge > 0 ? 1 : 0, spend: charge },
                 campaign.seller_id,
                 session,
             );

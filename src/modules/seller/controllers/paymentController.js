@@ -320,90 +320,82 @@ export const calculateSellerPayments = async (req, res) => {
   }
 };
 
+const PAY_MODES = ['NEFT', 'RTGS', 'IMPS', 'UPI', 'OTHER'];
+export class PayoutError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
 /**
- * Process actual payment to the seller (mark as completed)
- * This would typically be called after payment is actually made via payment gateway
+ * Marks one payout paid after staff sent the money by bank (no payout API is
+ * connected). Records the UTR and bank details; a UTR can be used only once.
+ * input: { utr | transactionId, bank_reference, mode, paid_on (YYYY-MM-DD), from_account, note }
  */
+export async function markPayoutPaid(paymentId, input = {}, admin = null) {
+  if (!mongoose.Types.ObjectId.isValid(paymentId)) throw new PayoutError(400, 'Invalid payment ID format');
+  const utr = String(input.utr ?? input.transactionId ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!utr) throw new PayoutError(400, 'Enter the bank transaction reference (UTR) for this payout');
+  if (!/^[A-Z0-9]{6,30}$/.test(utr)) throw new PayoutError(400, 'A UTR is 6 to 30 letters and digits (NEFT 16, RTGS 22, IMPS 12)');
+  const mode = input.mode ? String(input.mode).toUpperCase() : null;
+  if (mode && !PAY_MODES.includes(mode)) throw new PayoutError(400, `Payment mode is one of ${PAY_MODES.join(', ')}`);
+  let paidOn = new Date();
+  if (input.paid_on) {
+    paidOn = new Date(`${String(input.paid_on).slice(0, 10)}T12:00:00+05:30`);
+    if (Number.isNaN(paidOn.getTime()) || paidOn.getTime() > Date.now() + 86400e3) throw new PayoutError(400, 'Paid on must be a real date, not in the future');
+  }
+  const clip = (v, n) => (v == null || v === '' ? null : String(v).trim().slice(0, n));
+
+  const owed = await SellerPayment.findById(paymentId).select('seller_id').lean();
+  if (!owed) throw new PayoutError(404, 'Payment not found');
+  const hold = await payoutHold(owed.seller_id);
+  if (hold) throw new PayoutError(409, `Payouts for this seller are on hold${hold.reason ? `: ${hold.reason}` : ''}. Lift the hold before paying.`);
+  const reused = await SellerPayment.findOne({ _id: { $ne: paymentId }, $or: [{ 'bank_transfer.utr': utr }, { transaction_id: utr }] }).select('_id').lean();
+  if (reused) throw new PayoutError(409, 'This UTR is already recorded on another payout. Check the reference.');
+
+  // Only a payout that is still owed can be marked as paid, and only once
+  const payment = await SellerPayment.findOneAndUpdate(
+    { _id: paymentId, payout_status: { $in: ['pending', 'processing', 'failed'] } },
+    {
+      payout_status: 'completed',
+      transaction_id: utr,
+      bank_transfer: {
+        utr,
+        bank_reference: clip(input.bank_reference ?? input.bankReference, 60),
+        mode,
+        paid_on: paidOn,
+        from_account: clip(input.from_account ?? input.fromAccount, 40),
+        note: clip(input.note, 300),
+        by: admin?._id ? String(admin._id) : null,
+        by_name: admin?.name || null,
+        at: new Date(),
+      },
+    },
+    { new: true }
+  );
+  if (!payment) throw new PayoutError(409, 'This payout is already marked as paid');
+
+  await SellerPaymentSummary.findOneAndUpdate(
+    { seller_id: payment.seller_id },
+    {
+      $inc: { total_paid: payment.net_amount, outstanding_amount: -payment.net_amount },
+      $set: { last_payout_date: paidOn, last_payout_amount: payment.net_amount, next_payout_amount: 0 },
+    }
+  );
+  return payment;
+}
+
+/** POST /v1/seller/payment/process (money staff) { paymentId, transactionId | utr, bank_reference, mode, paid_on, from_account, note } */
 export const processSellerPayment = async (req, res) => {
   try {
-    const { paymentId, transactionId } = req.body;
-    
-    // Validate payment ID
-    if (!mongoose.Types.ObjectId.isValid(paymentId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid payment ID format'
-      });
-    }
-    
-    if (!transactionId || typeof transactionId !== 'string' || !transactionId.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: 'Enter the bank transaction reference (UTR) for this payout'
-      });
-    }
-
-    const owed = await SellerPayment.findById(paymentId).select('seller_id').lean();
-    const hold = owed ? await payoutHold(owed.seller_id) : null;
-    if (hold) {
-      return res.status(409).json({ success: false, message: `Payouts for this seller are on hold${hold.reason ? `: ${hold.reason}` : ''}. Lift the hold before paying.` });
-    }
-
-    // Only a payout that is still owed can be marked as paid, and only once
-    const payment = await SellerPayment.findOneAndUpdate(
-      { _id: paymentId, payout_status: { $in: ['pending', 'processing', 'failed'] } },
-      {
-        payout_status: 'completed',
-        transaction_id: transactionId.trim()
-      },
-      { new: true }
-    );
-
-    if (!payment) {
-      const exists = await SellerPayment.exists({ _id: paymentId });
-      if (exists) {
-        return res.status(409).json({ success: false, message: 'This payout is already marked as paid' });
-      }
-      return res.status(404).json({
-        success: false,
-        message: 'Payment not found'
-      });
-    }
-    
-    // Update the seller's payment summary
-    await SellerPaymentSummary.findOneAndUpdate(
-      { seller_id: payment.seller_id },
-      {
-        $inc: {
-          total_paid: payment.net_amount,
-          outstanding_amount: -payment.net_amount
-        },
-        $set: {
-          last_payout_date: new Date(),
-          last_payout_amount: payment.net_amount,
-          next_payout_amount: 0 // Reset next payout amount
-        }
-      }
-    );
-    
+    const payment = await markPayoutPaid(req.body?.paymentId, req.body || {}, req.admin);
     return res.status(200).json({
       success: true,
-      message: 'Payment processed successfully',
-      data: {
-        payment_id: payment._id,
-        status: payment.payout_status,
-        transaction_id: payment.transaction_id,
-        amount: payment.net_amount
-      }
+      message: 'Payout marked as paid',
+      data: { payment_id: payment._id, status: payment.payout_status, transaction_id: payment.transaction_id, bank_transfer: payment.bank_transfer, amount: payment.net_amount },
     });
-    
   } catch (error) {
+    if (error instanceof PayoutError) return res.status(error.status).json({ success: false, message: error.message });
     console.error('Error in processSellerPayment:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'An error occurred while processing payment',
-      error: error.message
-    });
+    return res.status(500).json({ success: false, message: 'An error occurred while processing payment', error: error.message });
   }
 };
 

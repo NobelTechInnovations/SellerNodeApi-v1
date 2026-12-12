@@ -20,7 +20,17 @@ const adClickSchema = new Schema({
   bid: { type: Number, default: 0 },    // CPC when the ad was shown
   price: { type: Number, default: null }, // second price set by the auction (≤ bid)
   charge: { type: Number, default: 0 }, // ₹ actually charged
-  not_charged_reason: { type: String, default: null }, // paused | ended | budget | expired | unknown_campaign
+  // GST on the charge, fixed when the click is recorded (Oykloom is registered
+  // in Delhi: CGST + SGST for a Delhi seller, IGST otherwise). Older clicks have none.
+  gst: {
+    cgst: { type: Number, default: 0 },
+    sgst: { type: Number, default: 0 },
+    igst: { type: Number, default: 0 },
+    total: { type: Number, default: 0 },
+    state_code: { type: String, default: null },
+  },
+  not_charged_reason: { type: String, default: null }, // paused | ended | budget | expired | unknown_campaign | invalid_click
+  invalid_reason: { type: String, default: null }, // why buyer-service flagged it: bot_agent | too_fast | viewer_mismatch | subnet_burst | campaign_burst
   date: { type: String, required: true }, // YYYY-MM-DD (Indian time)
   clicked_at: { type: Date, required: true },
   billed_payment_id: { type: Schema.Types.ObjectId, ref: 'SellerPayment', default: null },
@@ -28,5 +38,6 @@ const adClickSchema = new Schema({
 
 adClickSchema.index({ seller_id: 1, billed_payment_id: 1 });
 adClickSchema.index({ seller_id: 1, clicked_at: -1 });
+adClickSchema.index({ createdAt: 1 });
 
 export default mongoose.model('AdClick', adClickSchema);

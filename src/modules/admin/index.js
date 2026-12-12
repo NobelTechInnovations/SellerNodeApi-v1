@@ -12,6 +12,8 @@ import mobileRoutes from './routes/mobileRoutes.js';
 import staffRoutes from './routes/staffRoutes.js';
 import buyerRoutes from './routes/buyerRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
+import complaintRoutes from './routes/complaintRoutes.js';
+import payoutRoutes from './routes/payoutRoutes.js';
 import adminAuth from '../../middleware/adminAuth.js';
 import { getOverview } from './controllers/overviewController.js';
 import { getMoneySummary, getMoneyBySeller } from './controllers/controlController.js';
@@ -33,6 +35,8 @@ router.use('/customers', customerRoutes);
 router.use('/staff', staffRoutes);
 router.use('/buyers', buyerRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/complaints', complaintRoutes);
+router.use('/payouts', payoutRoutes);
 router.get('/overview', adminAuth, getOverview);
 // Admin ▸ Money (owners, admins and managers; support staff do not see money).
 const moneyStaff = requireAdminRole('super_admin', 'admin', 'manager');
