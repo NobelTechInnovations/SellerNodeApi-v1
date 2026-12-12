@@ -7,6 +7,7 @@
     "start": "node index.js",
     "dev": "node --watch index.js",
     "catalog:republish": "node scripts/catalogRepublish.js",
+    "sellers:remove-test": "node scripts/removeTestSellers.js",
     "zones:backfill": "node scripts/zonesBackfill.js",
     "demo:seed": "node scripts/seedDemoCities.js",
     "showcase:seed": "node scripts/seedShowcaseProduct.js",
