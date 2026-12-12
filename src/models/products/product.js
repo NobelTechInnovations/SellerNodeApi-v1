@@ -52,6 +52,26 @@ const productSchema = new mongoose.Schema({
     deleted_at: {
         type: Date,
         default: null
+    },
+    // 'shared': a generic item Oykloom keeps one card for (e.g. Parle-G 70 g).
+    // No seller owns it; shops sell it through ShopOffer (their price and
+    // stock). 'seller': the seller's own listing (the default).
+    catalog: {
+        type: String,
+        enum: ['seller', 'shared'],
+        default: 'seller',
+        index: true
+    },
+    // EAN/UPC printed on the pack, so a shop can scan it to find the card.
+    barcode: {
+        type: String,
+        trim: true,
+        index: { unique: true, sparse: true }
+    },
+    // "70 g", "1 L", "Pack of 6"
+    pack_size: {
+        type: String,
+        trim: true
     }
 }, {
     timestamps: true,

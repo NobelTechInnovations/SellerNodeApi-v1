@@ -16,6 +16,7 @@ import adsRoutes from './routes/adsRoutes.js';
 import feeRoutes from './routes/feeRoutes.js';
 import partnerRoutes from './routes/partnerRoutes.js';
 import mediaRoutes from './routes/mediaRoutes.js';
+import shopRoutes from './routes/shopRoutes.js';
 
 const router = express.Router();
 
@@ -35,6 +36,7 @@ router.use('/bids', bidRoutes);
 router.use('/ads', adsRoutes);
 router.use('/fees', feeRoutes);
 router.use('/partner', partnerRoutes); // connect partner apps (Oyklane)
+router.use('/shop', shopRoutes); // small shops: shared generic items, quantities, open/closed
 router.use('/media', mediaRoutes); // photo and document uploads (the server stores them; no keys in the browser)
 
 export default router;

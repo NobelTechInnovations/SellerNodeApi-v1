@@ -66,6 +66,13 @@ const OrderSchema = new Schema({
   // Same-day: pack and hand over by dispatch_by (SLA); not done by auto_cancel_at → cancelled.
   dispatch_by: { type: Date, default: null },
   auto_cancel_at: { type: Date, default: null, index: true },
+  // Shared generic items: Oykloom picked this shop. Not accepted by
+  // accept_by → rejected and moved to the next shop (buyer-service).
+  routing: {
+    shared: { type: Boolean, default: false },
+    accept_by: { type: Date, default: null },
+    attempt: { type: Number, default: 0 },
+  },
   dispatched_at: { type: Date, default: null },
   // Standard: the courier and tracking number the seller entered when shipping.
   tracking: {

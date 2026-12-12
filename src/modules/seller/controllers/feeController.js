@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import Category from '../../../models/products/category.js';
 import jwt from 'jsonwebtoken';
 import { feeSchedule, estimateSellerPayout, getPolicy, gstPlace, buyerDeliveryFee } from '@oykloom/events';
 import SellerCharge from '../../../models/earn/sellerCharge.js';
@@ -53,6 +54,10 @@ export const estimateFees = async (req, res) => {
     }
     const categoryId = req.body?.category_id;
     const department = categoryId && mongoose.isValidObjectId(categoryId) ? await departmentOfCategory(categoryId) : null;
+    // Grocery (same-day-only) and shared items pay commission only.
+    const commissionOnly = req.body?.shared === true || (categoryId && mongoose.isValidObjectId(categoryId)
+      ? Boolean(await Category.exists({ _id: { $in: [categoryId, ...(((await Category.findById(categoryId, { ancestors: 1 }).lean())?.ancestors) || [])] }, same_day_only: true }))
+      : false);
     const policy = getPolicy();
     const place = await placeFor(req, policy);
     const intra = Boolean(place.intra);
@@ -68,10 +73,10 @@ export const estimateFees = async (req, res) => {
       },
     };
     if (many) {
-      const estimates = many.map((p) => (validPrice(p) ? estimateSellerPayout({ price: p, qty, department, intra }, policy) : null));
+      const estimates = many.map((p) => (validPrice(p) ? estimateSellerPayout({ price: p, qty, department, intra, commissionOnly }, policy) : null));
       return res.status(200).json({ success: true, data: { estimates, ...extra } });
     }
-    const data = estimateSellerPayout({ price, qty, department, intra }, policy);
+    const data = estimateSellerPayout({ price, qty, department, intra, commissionOnly }, policy);
     res.status(200).json({ success: true, data: { ...data, ...extra } });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });

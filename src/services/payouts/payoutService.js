@@ -7,7 +7,7 @@ import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
 import AdClick from '../../models/ads/adClick.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
 import User from '../../models/users/user.js';
-import { getPolicy, gstOn, sumGst, withholdingFor } from '@oykloom/events';
+import { getPolicy, gstOn, sumGst, withholdingFor, payoutHoldDaysFor } from '@oykloom/events';
 import { sellerGstPlace } from '../orders/orderRules.js';
 
 // A sale is paid once delivered and the hold (15 days) has passed; a return
@@ -89,14 +89,15 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
 
         const policy = getPolicy();
         const place = await sellerGstPlace(sid, policy).catch(() => ({ intra: false }));
-        const holdMs = Math.max(0, Number(policy.payoutHoldDays) || 0) * 86400e3;
+        // Same-day orders wait sameDayPayoutHoldDays (3), the rest payoutHoldDays (15).
+        const holdMsOf = (order) => payoutHoldDaysFor(order.delivery_type || 'same_day', policy) * 86400e3;
         const now = Date.now();
         const returnFee = Number(policy.returnPickupFee) || 0;
 
         const lines = await OrderProduct.find({ sellerId: sid, _id: { $nin: [...settledReturns] } }).lean();
         const orders = await Order.find(
             { _id: { $in: [...new Set(lines.map((l) => String(l.order_id)).filter((x) => mongoose.isValidObjectId(x)))] } },
-            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1, delivered_at: 1 },
+            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1, delivered_at: 1, delivery_type: 1 },
         ).lean();
         const orderOf = new Map(orders.map((o) => [String(o._id), o]));
 
@@ -120,7 +121,7 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             const productRef = mongoose.isValidObjectId(line.productId) ? line.productId : undefined;
 
             const f = feesOf(line);
-            const due = deliveredAt(order).getTime() + holdMs <= now;
+            const due = deliveredAt(order).getTime() + holdMsOf(order) <= now;
             if (PAYABLE.includes(order.status) && !paidLines.has(id) && due) {
                 orderAmount += amount;
                 grossSales += amount;
@@ -219,6 +220,7 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                     return_fee_gst: returnFeeTax.gst,
                     gst: { cgst: gstTotals.cgst, sgst: gstTotals.sgst, igst: gstTotals.igst, total: gstTotals.gst },
                     hold_days: policy.payoutHoldDays,
+                    same_day_hold_days: policy.sameDayPayoutHoldDays,
                     tcs: withheld ? { ...held.tcs, base: round2(netTaxableSales) } : undefined,
                     tds: withheld ? { ...held.tds, base: round2(grossSales) } : undefined,
                     withheld_total: withheld,

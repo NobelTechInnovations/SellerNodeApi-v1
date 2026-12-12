@@ -29,6 +29,28 @@ export async function departmentsFor(productIds, policy = getPolicy()) {
     return new Map(products.map((p) => [p.product_id, p.category_id ? rootName(p.category_id) : null]));
 }
 
+/**
+ * product_ids that pay commission only (no per-unit platform fee): shared
+ * generic items (Product.catalog 'shared') and anything in a same-day-only
+ * department (grocery) or under one.
+ */
+export async function commissionOnlyFor(productIds) {
+    const ids = [...new Set((productIds || []).filter(Boolean))];
+    if (!ids.length) return new Set();
+    const products = await Product.find({ product_id: { $in: ids } }, { product_id: 1, category_id: 1, catalog: 1 }).lean();
+    const cats = await Category.find({}, { _id: 1, parent: 1, same_day_only: 1 }).lean();
+    const byId = new Map(cats.map((c) => [String(c._id), c]));
+    const sameDayOnly = (id) => {
+        let c = byId.get(String(id));
+        for (let i = 0; c && i < 10; i += 1) {
+            if (c.same_day_only === true) return true;
+            c = c.parent ? byId.get(String(c.parent)) : null;
+        }
+        return false;
+    };
+    return new Set(products.filter((p) => p.catalog === 'shared' || (p.category_id && sameDayOnly(p.category_id))).map((p) => p.product_id));
+}
+
 /** Department name for one category id (fee calculator). */
 export async function departmentOfCategory(categoryId) {
     if (!categoryId) return null;
@@ -74,7 +96,7 @@ export async function sellerGstPlace(sellerId, policy = getPolicy()) {
  */
 export async function feeSnapshot(lines, policy = getPolicy(), place = { intra: false }) {
     const ids = [...new Set(lines.map((l) => l.productId).filter(Boolean))];
-    const [weights, departments] = await Promise.all([weightsFor(ids), departmentsFor(ids, policy)]);
+    const [weights, departments, commissionOnly] = await Promise.all([weightsFor(ids), departmentsFor(ids, policy), commissionOnlyFor(ids)]);
     let weightG = 0;
     let known = lines.length > 0;
     for (const l of lines) {
@@ -83,7 +105,7 @@ export async function feeSnapshot(lines, policy = getPolicy(), place = { intra: 
         else known = false;
     }
     const fees = orderFees({
-        lines: lines.map((l) => ({ amount: Number(l.total) || 0, qty: l.qty, department: departments.get(l.productId) })),
+        lines: lines.map((l) => ({ amount: Number(l.total) || 0, qty: l.qty, department: departments.get(l.productId), commission_only: commissionOnly.has(l.productId) })),
         intra: Boolean(place?.intra),
     }, policy);
     return {
@@ -92,6 +114,7 @@ export async function feeSnapshot(lines, policy = getPolicy(), place = { intra: 
         rates: {
             commission_rate: policy.commissionRate,
             platform_fee_per_unit: policy.platformFeePerUnit,
+            grocery_platform_fee_per_unit: policy.groceryPlatformFeePerUnit,
             gst_rate: policy.gstRate,
             gst_state_code: place?.state_code || null,
             gst_intra: Boolean(place?.intra),

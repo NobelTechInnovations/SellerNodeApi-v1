@@ -4,6 +4,9 @@ import Order from '../../models/orders/order.js';
 import { changeOrderStatus } from '../../events/orderEvents.js';
 import { PRE_DISPATCH } from './orderRules.js';
 
+// Before the seller accepted (accept moves an order to processing).
+const NOT_ACCEPTED = PRE_DISPATCH.filter((s) => s !== 'processing');
+
 /**
  * Cancels same-day orders the seller has not shipped by auto_cancel_at
  * (24 hours by default). changeOrderStatus records the auto-cancellation
@@ -24,6 +27,25 @@ export async function cancelOverdueOrders({ now = new Date(), limit = 200 } = {}
     return cancelled;
 }
 
+/**
+ * Shared-item orders the shop has not accepted by routing.accept_by
+ * (5 minutes by default) are rejected without a fee; buyer-service then
+ * moves them to the next shop. Returns how many it rejected.
+ */
+export async function rejectUnacceptedShared({ now = new Date(), limit = 200 } = {}) {
+    const due = await Order.find({
+        'routing.shared': true,
+        'routing.accept_by': { $ne: null, $lte: now },
+        status: { $in: NOT_ACCEPTED },
+    }).limit(limit);
+    let rejected = 0;
+    for (const order of due) {
+        const r = await changeOrderStatus(order, 'rejected', { by: 'system', reason: 'Not accepted in time' });
+        if (r.ok) rejected += 1;
+    }
+    return rejected;
+}
+
 /** Checks every SLA_CHECK_MS (default a minute); one instance at a time. SLA_SCHEDULE=off turns it off. */
 export function startSlaScheduler({ logger = console } = {}) {
     if (String(process.env.SLA_SCHEDULE || 'on').toLowerCase() === 'off') return { stop() {} };
@@ -38,6 +60,8 @@ export function startSlaScheduler({ logger = console } = {}) {
                 if (!(await lease.acquire())) continue;
                 const n = await cancelOverdueOrders();
                 if (n) logger.log(`[sla] cancelled ${n} same-day order(s) not shipped in time`);
+                const m = await rejectUnacceptedShared();
+                if (m) logger.log(`[sla] ${m} shared order(s) not accepted in time, moving to the next shop`);
             } catch (err) {
                 logger.warn(`[sla] check failed: ${err.message}`);
             } finally {

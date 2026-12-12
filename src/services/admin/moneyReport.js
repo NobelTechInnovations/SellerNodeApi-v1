@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { getPolicy, round2 } from '@oykloom/events';
+import { getPolicy, round2, payoutHoldDaysFor } from '@oykloom/events';
 import Order from '../../models/orders/order.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
 import SellerPayment from '../../models/earn/sellerPayment.js';
@@ -89,6 +89,7 @@ export async function moneySummary(query = {}) {
     const placed = orderMatch(basis, { $gte: r.start, $lte: r.end });
     const policy = getPolicy();
     const holdSince = new Date(Date.now() - policy.payoutHoldDays * DAY);
+    const sameDayHoldSince = new Date(Date.now() - payoutHoldDaysFor('same_day', policy) * DAY);
 
     const [orders, daily, charges, ads, payouts, waiting] = await Promise.all([
         Order.aggregate([
@@ -158,7 +159,10 @@ export async function moneySummary(query = {}) {
         ]),
         // Delivered sales still inside the payout wait (not range-bound: what is owed soon).
         Order.aggregate([
-            { $match: { status: 'delivered', delivered_at: { $gte: holdSince } } },
+            { $match: { status: 'delivered', $or: [
+                { delivery_type: 'standard', delivered_at: { $gte: holdSince } },
+                { delivery_type: { $ne: 'standard' }, delivered_at: { $gte: sameDayHoldSince } },
+            ] } },
             { $group: { _id: null, orders: { $sum: 1 }, net: { $sum: n('$fees.net') } } },
         ]),
     ]);
@@ -178,6 +182,7 @@ export async function moneySummary(query = {}) {
             : 'Orders and daily figures count by the day they were placed. Charges, ads and payouts count by their own dates.',
         gst_state: { code: policy.gstStateCode, name: policy.gstStateName },
         payout_hold_days: policy.payoutHoldDays,
+        same_day_payout_hold_days: payoutHoldDaysFor('same_day', policy),
         orders: {
             placed: o.placed || 0,
             delivered: o.delivered || 0,

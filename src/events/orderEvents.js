@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { EVENTS, DELIVERY_TYPES, canTransition } from '@oykloom/events';
+import { EVENTS, DELIVERY_TYPES, canTransition, getPolicy } from '@oykloom/events';
 import { bus, EJSON } from './bus.js';
 import Order from '../models/orders/order.js';
 import OrderProduct from '../models/orders/orderProduct.js';
@@ -7,6 +7,8 @@ import OrderCustomer from '../models/customers/customer.js';
 import DriverOrder from '../models/orders/driverOrder.js';
 import ProductMeta from '../models/products/productMeta.js';
 import ProductCombination from '../models/products/productCombination.js';
+import ShopOffer from '../models/shops/shopOffer.js';
+import { recordShopMiss } from '../services/shops/shopReliability.js';
 import SellerBusinessDetails from '../models/users/sellerBusinessDetails.js';
 import ServiceableZone from '../models/admin/ServiceableZone.js';
 import User from '../models/users/user.js';
@@ -64,15 +66,24 @@ async function moveOrder(orderNumber, to, set = {}) {
 /**
  * Takes stock for every line, or none at all. A line with a variant (sku of
  * a ProductCombination) takes from that variant; a simple product from its
- * ProductMeta. Returns { ok, taken: [{ kind, sku?, product_id?, qty }] } or
- * { ok: false, short } after putting back what it took.
+ * ProductMeta; a shared generic item (item.shared) from this shop's
+ * ShopOffer. Returns { ok, taken: [{ kind, sku?, product_id?, seller_id?, qty }] }
+ * or { ok: false, short } after putting back what it took.
  */
-async function reserveStock(items) {
+async function reserveStock(items, sellerId = null) {
     const taken = [];
     const undo = () => Promise.allSettled(taken.map((t) => putBack(t)));
     for (const item of items) {
         const qty = Number(item.qty) || 0;
         if (qty <= 0) continue;
+        if (item.shared) {
+            const o = sellerId && mongoose.isValidObjectId(String(sellerId))
+                ? await ShopOffer.updateOne({ seller_id: sellerId, product_id: item.productId, active: true, stock: { $gte: qty } }, { $inc: { stock: -qty } })
+                : { modifiedCount: 0 };
+            if (o.modifiedCount === 1) { taken.push({ kind: 'offer', seller_id: String(sellerId), product_id: item.productId, qty }); continue; }
+            await undo();
+            return { ok: false, short: item };
+        }
         if (item.sku) {
             const r = await ProductCombination.updateOne({ sku: item.sku, stock: { $gte: qty } }, { $inc: { stock: -qty } });
             if (r.modifiedCount === 1) { taken.push({ kind: 'combination', sku: item.sku, qty }); continue; }
@@ -88,6 +99,7 @@ async function reserveStock(items) {
 }
 
 function putBack(t) {
+    if (t.kind === 'offer') return ShopOffer.updateOne({ seller_id: t.seller_id, product_id: t.product_id }, { $inc: { stock: t.qty } });
     return t.kind === 'combination'
         ? ProductCombination.updateOne({ sku: t.sku }, { $inc: { stock: t.qty } })
         : ProductMeta.updateOne({ product_id: t.product_id }, { $inc: { stock: t.qty } });
@@ -160,7 +172,7 @@ export async function createSellerOrder(event) {
     let rejectReason = null;
     let stockTaken = null;
     if (STOCK_RESERVATION) {
-        const stock = await reserveStock(d.items || []);
+        const stock = await reserveStock(d.items || [], d.seller_id);
         if (!stock.ok) {
             status = 'rejected';
             rejectReason = `out_of_stock:${stock.short.sku || stock.short.productId}`;
@@ -182,7 +194,12 @@ export async function createSellerOrder(event) {
     }
     const deliveryType = d.delivery_type === DELIVERY_TYPES.STANDARD ? DELIVERY_TYPES.STANDARD : DELIVERY_TYPES.SAME_DAY;
     const sla = slaFor(deliveryType, new Date());
+    // Shared items Oykloom routed here: the shop must accept in time or the
+    // order moves to the next shop.
+    const shared = d.routing?.shared === true;
+    const acceptMs = (Number(getPolicy().shopRouting?.acceptMinutes) || 5) * 60e3;
     const order = await Order.create({
+        routing: { shared, accept_by: shared ? new Date(Date.now() + acceptMs) : null, attempt: Number(d.routing?.attempt) || 0 },
         _id: orderId,
         fees: fees ? { ...fees.totals, rates: fees.rates } : null,
         // An out-of-stock rejection took nothing, so it gives nothing back.
@@ -210,7 +227,9 @@ export async function createSellerOrder(event) {
     });
 
     if (status === 'rejected') {
-        await bus.publish(EVENTS.ORDER_STATUS_CHANGED, order.order_number, eventPayload(order, { previous: 'pending', reason: rejectReason }));
+        await bus.publish(EVENTS.ORDER_STATUS_CHANGED, order.order_number, eventPayload(order, {
+            previous: 'pending', reason: rejectReason, by: 'system', reroute: shared,
+        }));
     }
 }
 
@@ -235,10 +254,14 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
         fields.dispatched_at = now;
         if (sameDay && order.dispatch_by && now > new Date(order.dispatch_by)) charge = 'late_dispatch';
     }
+    // A shop that rejects (or doesn't accept in time) a shared order loses it
+    // to the next shop: no fee, but it counts as a miss.
+    const shopMiss = order.routing?.shared === true && (to === 'cancelled' || to === 'rejected') && (by === 'seller' || by === 'system');
     if (to === 'cancelled' || to === 'rejected') {
         fields.cancellation = { by, reason: reason || null, at: now };
         if (by === 'seller' || (by === 'admin' && chargeSeller)) charge = 'seller_cancellation';
         else if (by === 'system') charge = 'auto_cancellation';
+        if (shopMiss && to === 'rejected') charge = null;
     }
     if (to === 'delivered') fields.delivered_at = now;
     const res = await Order.updateOne({ _id: order._id, status: from }, { $set: { status: to, ...fields } });
@@ -267,7 +290,9 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
         by,
         tracking: to === 'shipped' ? fields.tracking || null : undefined,
         return_note: to === 'return_in_process' || to === 'return_rejected' ? reason || null : undefined,
+        reroute: shopMiss || undefined,
     }));
+    if (shopMiss) await recordShopMiss(order.seller_id).catch((err) => console.warn(`[shops] miss for ${order.order_number} not counted: ${err.message}`));
     if (to === 'ready_to_ship') await requestDelivery(order, { forceLocal });
     return { ok: true, status: to, charge: charged };
 }

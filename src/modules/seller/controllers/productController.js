@@ -85,7 +85,8 @@ async function ownProduct(req, res, productId = req.params.product_id) {
         return null;
     }
     const link = await ProductSellerSKU.findOne({ seller_id: sellerId, product_id: productId }).lean();
-    const product = link ? await Product.findOne({ product_id: productId, deleted_at: null }) : null;
+    // Shared items (one Oykloom card, many shops) are edited only by staff; shops change their offer in My shop.
+    const product = link ? await Product.findOne({ product_id: productId, deleted_at: null, catalog: { $ne: 'shared' } }) : null;
     if (!product) {
         sendError(res, 'Product not found', null, 404);
         return null;

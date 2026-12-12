@@ -35,6 +35,13 @@ const serviceableZoneSchema = new mongoose.Schema({
         enum: ['active', 'inactive', 'suspended'],
         default: 'active'
     },
+    // Set when the shop was closed automatically (missed shared orders);
+    // cleared when the shop reopens itself.
+    paused: {
+        reason: String,
+        misses: Number,
+        at: Date
+    },
     sent_to_mobile_app: {
         type: Boolean,
         default: false
