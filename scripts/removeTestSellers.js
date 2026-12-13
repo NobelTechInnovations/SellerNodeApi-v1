@@ -1,6 +1,6 @@
 /**
  * Removes the testing sellers and everything they own, keeping only the
- * final sellers (by default Laxmira and Doraangi).
+ * final sellers (by default only Laxmira; 13 Dec 2026).
  *
  * Reads only unless --write is given. Run it in this order:
  *
@@ -13,7 +13,7 @@
  *        (EJSON, one file per collection) under --backup-dir.
  *
  * Options
- *   --keep "Laxmira,Doraangi"  names of the sellers to keep (business name or seller name, any case)
+ *   --keep "Laxmira"           names of the sellers to keep, comma-separated (business name or seller name, any case)
  *   --keep-ids <id>,<id>       the exact ids to keep; required with --write
  *   --orders                   also delete the removed sellers' orders (seller DB, and buyer / driver DB below)
  *   --orphans                  also delete products that belong to no seller (shared Oykloom items are never touched)
@@ -41,7 +41,7 @@ import mongoose from 'mongoose';
 const { ObjectId, BSON } = mongoose.mongo;
 const { EJSON } = BSON;
 
-export const KEEP_DEFAULT = ['Laxmira', 'Doraangi'];
+export const KEEP_DEFAULT = ['Laxmira'];
 
 const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const both = (ids) => [...ids.map((i) => new ObjectId(String(i))), ...ids.map(String)];
