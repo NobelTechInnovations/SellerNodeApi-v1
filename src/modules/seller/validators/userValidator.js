@@ -9,10 +9,7 @@ export const userRegister = [
       .notEmpty().withMessage('Email is required')
       .isEmail().withMessage('Invalid email address'),
   
-    body('phone')
-      .notEmpty().withMessage('Phone number is required')
-      .isMobilePhone().withMessage('Invalid phone number'),
-  
+    // The phone is the one the seller signed in with, so it isn't asked again.
     body('password')
       .notEmpty().withMessage('Password is required')
       .isLength({ min: 6 }).withMessage('Password must be at least 6 characters')

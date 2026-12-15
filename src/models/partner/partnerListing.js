@@ -15,6 +15,7 @@ const partnerListingSchema = new mongoose.Schema({
     }],
     content_hash: { type: String, default: null },
     last_status: { type: String, default: null }, // for product.status_changed webhooks
+    last_review: { type: String, default: null }, // the review last told about (products.js reviewMark)
     archived_by_partner: { type: Boolean, default: false },
 }, { timestamps: true });
 

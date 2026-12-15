@@ -8,11 +8,18 @@ import mongoose from 'mongoose';
  */
 const listingCheckSchema = new mongoose.Schema({
     product_id: { type: String, required: true, unique: true },
-    // live: published · fix: back to the seller (reasons) · held: waits for staff or
-    // the seller's approval (hold) · waiting: the AI check hasn't answered yet
-    result: { type: String, enum: ['live', 'fix', 'held', 'waiting'], required: true },
-    hold: { type: String, enum: ['seller', 'ai', 'staff', null], default: null },
+    // live: published · passed: every check passed, goes live at ready_at · fix: back to
+    // the seller (reasons) · held: waits for staff or the seller's approval (hold) ·
+    // waiting: the AI check hasn't answered yet
+    result: { type: String, enum: ['live', 'passed', 'fix', 'held', 'waiting'], required: true },
+    // off: passed, but staff publish everything (Settings ▸ Review)
+    hold: { type: String, enum: ['seller', 'ai', 'staff', 'off', null], default: null },
     reasons: { type: [String], default: [] }, // what the seller must change
+    // Better with, fine without: { code, text }, shown to the seller.
+    warnings: { type: [new mongoose.Schema({ code: String, text: String }, { _id: false })], default: [] },
+    submitted_at: { type: Date, default: null }, // first sent for review; the review time counts from here
+    ready_at: { type: Date, default: null }, // when a product that passed goes live
+    live_at: { type: Date, default: null }, // first went live; changes after that aren't made to wait
     flags: { type: [String], default: [] }, // why Oykloom's team should look (staff only)
     ai: { type: String, enum: ['passed', 'flagged', 'declined', 'error', 'off', 'pending'], default: 'off' },
     ai_tries: { type: Number, default: 0 },

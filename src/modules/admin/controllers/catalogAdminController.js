@@ -109,7 +109,7 @@ export const listProducts = async (req, res) => {
         // The automatic review: why it waits (flags, staff only) or what the seller must fix (reasons).
         review: (() => {
           const c = checks.get(s.product_id);
-          return c ? { result: c.result, hold: c.hold, reasons: c.reasons, flags: c.flags, ai: c.ai, by: c.by, note: c.note, checked_at: c.checked_at } : null;
+          return c ? { result: c.result, hold: c.hold, reasons: c.reasons, warnings: (c.warnings || []).map((w) => w.text), flags: c.flags, ai: c.ai, by: c.by, note: c.note, ready_at: c.ready_at, checked_at: c.checked_at } : null;
         })(),
       };
     });

@@ -2,6 +2,7 @@ import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
     businessSettingsView, saveBusinessSettings,
 } from '../../../services/settings/platformSettings.js';
+import { reviewSettingsView, saveReviewSettings } from '../../../services/settings/reviewSettings.js';
 
 // Settings ▸ Fees, Settings ▸ Keys and Settings ▸ Business in the admin panel.
 
@@ -35,4 +36,14 @@ export const getBusiness = async (req, res) => {
 };
 export const putBusiness = async (req, res) => {
     try { return res.json({ success: true, message: 'Business details saved. The shop shows them within a minute.', data: await saveBusinessSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putBusiness'); }
+};
+export const getReview = async (req, res) => {
+    try { return res.json({ success: true, data: await reviewSettingsView() }); } catch (err) { return fail(res, err, 'getReview'); }
+};
+export const putReview = async (req, res) => {
+    try {
+        const { errors } = await saveReviewSettings(req.body || {}, staffId(req));
+        if (errors) return res.status(400).json({ success: false, message: Object.values(errors)[0], errors });
+        return res.json({ success: true, message: 'Review settings saved. New checks use them from now on.', data: await reviewSettingsView() });
+    } catch (err) { return fail(res, err, 'putReview'); }
 };

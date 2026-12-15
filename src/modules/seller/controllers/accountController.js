@@ -9,6 +9,9 @@ import {
   zoneLimits,
   zoneView,
 } from '../../../services/serviceableZoneService.js';
+import { reviewAndView, reviewFor, sellerReviewView } from '../../../services/sellers/sellerReview.js';
+import { accountProblem, cleanId, ifscProblem } from '../../../services/sellers/indiaIds.js';
+import { locateAddress, reverseGeocode } from '../../../services/sellers/places.js';
 
 // Create SellerDetails model for communication preferences
 const sellerDetailsSchema = new mongoose.Schema({
@@ -116,7 +119,8 @@ export const getSellerProfile = async (req, res) => {
       communication_preferences: communicationDetails ? communicationDetails.details : {},
       warehouses: warehouses || [],
       delivery_area: zoneView(zone),
-      delivery_area_limits: zoneLimits()
+      delivery_area_limits: zoneLimits(),
+      review: sellerReviewView(user, await reviewFor(sellerId))
     };
 
     return res.status(200).json({
@@ -158,7 +162,8 @@ export const updatePersonalDetails = async (req, res) => {
       data: {
         name: updatedUser.name,
         email: updatedUser.email,
-      }
+      },
+      review: await reviewAndView(sellerId)
     });
   } catch (error) {
     console.error('Error updating personal details:', error);
@@ -298,6 +303,7 @@ export const updateBusinessDetails = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid store location (latitude / longitude)' });
     }
     const location = coords ? { type: 'Point', coordinates: coords } : undefined;
+    const location_source = coords ? 'seller' : undefined;
 
     // Find existing business details or create new ones
     let businessDetails = await SellerBusinessDetails.findOne({ seller_id: sellerId });
@@ -315,7 +321,8 @@ export const updateBusinessDetails = async (req, res) => {
           currency,
           language,
           documents,
-          location
+          location,
+          location_source
         },
         { new: true, runValidators: true }
       );
@@ -331,7 +338,8 @@ export const updateBusinessDetails = async (req, res) => {
         currency,
         language,
         documents,
-        location
+        location,
+        location_source
       });
     }
 
@@ -346,7 +354,8 @@ export const updateBusinessDetails = async (req, res) => {
       success: true,
       message: 'Business details updated successfully',
       data: businessDetails,
-      delivery_area: zoneResult.ok ? zoneView(zoneResult.zone) : null
+      delivery_area: zoneResult.ok ? zoneView(zoneResult.zone) : null,
+      review: await reviewAndView(sellerId)
     });
   } catch (error) {
     console.error('Error updating business details:', error);
@@ -427,9 +436,13 @@ export const addBankDetails = async (req, res) => {
       is_primary
     } = req.body;
 
+    const account = String(account_number ?? '').replace(/\s+/g, '');
+    const problem = (String(account_holder_name ?? '').trim().length < 2 ? 'Add the account holder’s name.' : null) || accountProblem(account) || ifscProblem(ifsc_code);
+    if (problem) return res.status(400).json({ success: false, message: problem });
+
     // If making this account primary, first set all other accounts to non-primary
-    const existingAccounts = await SellerBankDetails.countDocuments({ seller_id: sellerId });
-    
+    const existingAccounts = await SellerBankDetails.countDocuments({ seller_id: sellerId, deleted_at: null });
+
     if (is_primary || existingAccounts === 0) {
       await SellerBankDetails.updateMany(
         { seller_id: sellerId },
@@ -440,17 +453,18 @@ export const addBankDetails = async (req, res) => {
     const bankDetails = await SellerBankDetails.create({
       seller_id: sellerId,
       bank_name,
-      account_number,
+      account_number: account,
       account_holder_name,
       branch_name,
-      ifsc_code,
+      ifsc_code: cleanId(ifsc_code),
       is_primary: is_primary || existingAccounts === 0 // Make primary if it's the first account
     });
 
     return res.status(201).json({
       success: true,
       message: 'Bank details added successfully',
-      data: bankDetails
+      data: bankDetails,
+      review: await reviewAndView(sellerId)
     });
   } catch (error) {
     console.error('Error adding bank details:', error);
@@ -504,7 +518,8 @@ export const removeBankDetails = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: 'Bank details removed successfully'
+      message: 'Bank details removed successfully',
+      review: await reviewAndView(sellerId)
     });
   } catch (error) {
     console.error('Error removing bank details:', error);
@@ -733,17 +748,53 @@ export const updateDeliveryArea = async (req, res) => {
     if (coords) {
       await SellerBusinessDetails.updateOne(
         { seller_id: sellerId },
-        { $set: { location: { type: 'Point', coordinates: coords } } },
+        { $set: { location: { type: 'Point', coordinates: coords }, location_source: 'seller' } },
       );
     }
 
     return res.status(200).json({
       success: true,
       message: 'Delivery area updated',
-      data: { delivery_area: zoneView(result.zone), limits: zoneLimits() },
+      data: { delivery_area: zoneView(result.zone), limits: zoneLimits(), review: await reviewAndView(sellerId) },
     });
   } catch (error) {
     console.error('Error updating delivery area:', error);
     return res.status(500).json({ success: false, message: 'Failed to update delivery area', error: error.message });
   }
+};
+
+// ─────────────────────────────── account approval
+
+// GET /v1/seller/accounts/review — what the approval check says: { state, title, message, reasons, next_step }
+export const getAccountReview = async (req, res) => {
+  try {
+    return res.json({ success: true, data: { status: req.user.status, review: await reviewAndView(req.user._id) } });
+  } catch (error) {
+    console.error('getAccountReview:', error);
+    return res.status(500).json({ success: false, message: 'Could not check your account. Try again.' });
+  }
+};
+
+// ─────────────────────────────── the store's address on the map
+
+// POST /v1/seller/accounts/place/reverse { latitude, longitude } — the address at the seller's GPS point
+export const placeFromPoint = async (req, res) => {
+  const coords = coordsFromBody(req.body);
+  if (!coords) return res.status(400).json({ success: false, message: 'latitude and longitude are required' });
+  const place = await reverseGeocode(coords[1], coords[0], { detail: true });
+  return res.json({
+    success: true,
+    message: place.address ? 'Address found' : 'We know the point, but not its address. Type the address.',
+    data: { latitude: coords[1], longitude: coords[0], ...place },
+  });
+};
+
+// POST /v1/seller/accounts/place/find { address, pincode } — the point for a typed address
+export const placeFromAddress = async (req, res) => {
+  const address = String(req.body?.address || '').slice(0, 400);
+  const pincode = String(req.body?.pincode || '').trim();
+  if (address.trim().length < 5 && !/^\d{6}$/.test(pincode)) return res.status(400).json({ success: false, message: 'Type the address or the 6-digit pincode' });
+  const found = await locateAddress({ address, pincode });
+  if (!found) return res.status(404).json({ success: false, message: 'We couldn’t find this address on the map. Check the pincode, or use your current location.' });
+  return res.json({ success: true, message: 'Place found', data: found });
 };

@@ -1,6 +1,6 @@
 // Admin ▸ Complaints: the staff queue behind the Grievance page's promise
 // (acknowledge within 24 hours, decide within 15 days). Mounted at /v1/admin/complaints.
-import { EVENTS, COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, canMoveComplaint, complaintOverdue } from '@oykloom/events';
+import { EVENTS, COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_OUTCOMES, canMoveComplaint, complaintOverdue } from '@oykloom/events';
 import Complaint from '../../../models/support/complaint.js';
 import { bus } from '../../../events/bus.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
@@ -23,6 +23,7 @@ const view = (c, now = new Date()) => ({
     acknowledged_at: c.acknowledged_at || null,
     resolved_at: c.resolved_at || null,
     resolution: c.resolution || null,
+    outcome: c.outcome || null, // upheld | rejected, once decided
     assigned_to: c.assigned_to?.name ? c.assigned_to : null,
     notes: c.notes || [],
     ...complaintOverdue(c, now),
@@ -78,8 +79,9 @@ export const getComplaint = async (req, res) => {
 
 /**
  * POST /v1/admin/complaints/:reference/update
- * { status?, message?, internal?: bool, resolution?, assign_to_me?: bool }
- * A message not marked internal goes to the buyer; resolving needs a resolution.
+ * { status?, outcome?: 'upheld'|'rejected', message?, internal?: bool, resolution?, assign_to_me?: bool }
+ * A message not marked internal goes to the buyer. Deciding (resolved/closed) needs a
+ * resolution: the decision, or for outcome "rejected" the reason the buyer sees.
  */
 export const updateComplaint = async (req, res) => {
     try {
@@ -90,9 +92,13 @@ export const updateComplaint = async (req, res) => {
         const message = String(b.message || '').trim().slice(0, 4000);
         const internal = Boolean(b.internal);
         const resolution = String(b.resolution || '').trim().slice(0, 1000);
+        const outcome = b.outcome == null || b.outcome === '' ? null : String(b.outcome);
+        if (outcome && !COMPLAINT_OUTCOMES[outcome]) return sendError(res, 'Outcome is upheld or rejected', null, 400);
         if (status && !COMPLAINT_STATUSES.includes(status)) return sendError(res, 'Unknown status', null, 400);
         if (status && !canMoveComplaint(c.status, status)) return sendError(res, `A ${c.status.replace('_', ' ')} complaint can't go back to ${status.replace('_', ' ')}`, null, 409);
-        if ((status === 'resolved' || status === 'closed') && !resolution && !c.resolution) return sendError(res, 'Write the decision (resolution) the buyer will see', null, 400);
+        const deciding = status === 'resolved' || status === 'closed';
+        if (outcome && !deciding && !['resolved', 'closed'].includes(c.status)) return sendError(res, 'Choose upheld or rejected when you resolve it', null, 400);
+        if (deciding && !resolution && !c.resolution) return sendError(res, outcome === 'rejected' ? 'Write the reason the buyer will see' : 'Write the decision (resolution) the buyer will see', null, 400);
         if (!status && !message && !resolution && !b.assign_to_me) return sendError(res, 'Nothing to update', null, 400);
 
         const at = new Date();
@@ -103,6 +109,8 @@ export const updateComplaint = async (req, res) => {
             if ((status === 'resolved' || status === 'closed') && !c.resolved_at) set.resolved_at = at;
         }
         if (resolution) set.resolution = resolution;
+        if (outcome) set.outcome = outcome;
+        else if (deciding && !c.outcome) set.outcome = 'upheld';
         if (b.assign_to_me) set.assigned_to = { id: String(req.admin._id), name: req.admin.name || null };
         const update = { $set: set };
         if (message) update.$push = { notes: { from: 'staff', text: message, internal, by: String(req.admin._id), by_name: req.admin.name || null, at } };
@@ -110,10 +118,12 @@ export const updateComplaint = async (req, res) => {
         if (!done) return sendError(res, 'The complaint just changed. Refresh and try again.', null, 409);
 
         // The buyer sees status changes, the decision and non-internal messages.
-        if (set.status || set.resolution || (message && !internal)) {
+        if (set.status || set.resolution || set.outcome || (message && !internal)) {
             await bus.publish(EVENTS.COMPLAINT_UPDATED, c.reference, {
                 reference: c.reference,
+                customer_id: c.customer_id || null, // notification-service tells this buyer
                 status: done.status,
+                outcome: done.outcome || null,
                 message: message && !internal ? message : null,
                 resolution: set.resolution || null,
                 at: at.toISOString(),

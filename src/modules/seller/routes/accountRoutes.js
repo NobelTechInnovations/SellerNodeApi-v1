@@ -11,7 +11,10 @@ import {
   updateWarehouseLocation,
   deleteWarehouseLocation,
   getDeliveryArea,
-  updateDeliveryArea
+  updateDeliveryArea,
+  getAccountReview,
+  placeFromPoint,
+  placeFromAddress
 } from '../controllers/accountController.js';
 import auth from '../../../middleware/auth.js';
 
@@ -22,6 +25,13 @@ router.use(auth);
 
 // Get seller profile including personal, bank, and business details
 router.get('/profile', getSellerProfile);
+
+// Is the account approved, or what is missing (services/sellers/sellerReview.js)
+router.get('/review', getAccountReview);
+
+// The store's address: from the seller's GPS point, or a point from a typed address
+router.post('/place/reverse', placeFromPoint);
+router.post('/place/find', placeFromAddress);
 
 // Update seller personal details
 router.put('/personal-details', updatePersonalDetails);

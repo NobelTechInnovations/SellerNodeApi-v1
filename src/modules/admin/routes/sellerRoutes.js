@@ -12,6 +12,7 @@ router.get('/', adminAuth, SellerController.getAllSellers);
 router.get('/:id', adminAuth, SellerController.getSellerDetails);
 // State changes are POST only (a GET can be replayed by link previews, prefetch or a forged <img>).
 router.post('/:id/approve', adminAuth, SellerController.approveSeller);
+router.post('/:id/ask', adminAuth, SellerController.askSeller); // { note }: what the seller has to send or correct
 router.post('/:id/reject', adminAuth, SellerController.rejectSeller);
 router.post('/:id/suspend', adminAuth, SellerController.suspendSeller);
 // How the seller is doing (orders, cancellations, late dispatch, returns, money) and the payout hold.

@@ -18,13 +18,25 @@ import ServiceableZone from '../../models/admin/ServiceableZone.js';
 import PartnerListing from '../../models/partner/partnerListing.js';
 import { PartnerError } from './oauth.js';
 import { ensureSeqs, pendingBySku } from './orders.js';
-import { reviewAfterSave, checksFor } from '../../services/catalog/listingReview.js';
+import { reviewAfterSave, checksFor, sellerView } from '../../services/catalog/listingReview.js';
 
 /** What the partner app shows for a listing Oykloom sent back: the review's reasons in one line. */
 export const reasonOf = (check) => {
     const list = check?.reasons?.length ? check.reasons : (check?.note ? [check.note] : []);
     return list.length ? list.join(' ').slice(0, 500) : null;
 };
+
+/**
+ * The review as the partner app gets it: the same states, reasons and warnings
+ * the seller panel shows ({ state, message, reasons, warnings, live_at }), or
+ * null when there is nothing to say (docs/PARTNER_API.md).
+ */
+export const reviewOf = (status, check) => sellerView(status, check);
+
+/** What was last told about a listing's review: a webhook goes out when this changes. */
+export const reviewMark = (review) => (review
+    ? [review.state, review.live_at ? new Date(review.live_at).toISOString() : '', review.reasons.length, review.warnings.map((w) => w.code).join(',')].join('|')
+    : null);
 
 /*
  * Products a partner app lists for a seller. They follow the same rules as the
@@ -351,21 +363,26 @@ export async function upsertProduct(link, externalId, body = {}) {
     );
     // Reviewed automatically, as the seller's own saves are (services/catalog/listingReview.js).
     let reason = null;
+    let check = null;
     if (status === 'in-review') {
         const out = await reviewAfterSave(productId);
         if (out?.status) status = out.status;
-        if (status === 'varification_failed') reason = reasonOf(out?.check);
+        check = out?.check || null;
+        if (status === 'varification_failed') reason = reasonOf(check);
     }
+    if (!check) check = (await checksFor([productId])).get(productId) || null;
+    const review = reviewOf(status, check);
 
     listing = await PartnerListing.findOneAndUpdate(
         listingQuery(link, externalId),
-        { product_id: productId, variants: mapping, content_hash: contentHash, last_status: status, archived_by_partner: body.active === false },
+        { product_id: productId, variants: mapping, content_hash: contentHash, last_status: status, last_review: reviewMark(review), archived_by_partner: body.active === false },
         { upsert: true, new: true },
     );
     return {
         product_id: productId,
         status,
         reason,
+        review,
         variants: mapping.map((m) => ({ external_id: m.external_id, seller_sku: m.seller_sku, combination_id: m.combination_id ? String(m.combination_id) : null })),
         missing,
         url: productUrl(product),
@@ -466,18 +483,21 @@ export async function listProducts(link, { updated_after, cursor, limit } = {}) 
     const listings = await PartnerListing.find(q).sort({ _id: 1 }).limit(n).lean();
     const products = await Product.find({ product_id: { $in: listings.map((l) => l.product_id) } }, { product_id: 1, status: 1, slug: 1, updatedAt: 1 }).lean();
     const byId = new Map(products.map((p) => [p.product_id, p]));
-    const checks = await checksFor(products.filter((p) => p.status === 'varification_failed').map((p) => p.product_id));
+    const checks = await checksFor(products.map((p) => p.product_id));
     const since = updated_after ? new Date(updated_after) : null;
+    // A review can move on (checked, goes live at…) without the product itself changing.
+    const changedAt = (p) => (p ? new Date(Math.max(+p.updatedAt, +(checks.get(p.product_id)?.checked_at || 0))) : null);
     const rows = listings
         .map((l) => ({ l, p: byId.get(l.product_id) }))
-        .filter(({ p }) => !since || !p || p.updatedAt > since)
+        .filter(({ p }) => !since || !p || changedAt(p) > since)
         .map(({ l, p }) => ({
             external_id: l.external_id,
             product_id: l.product_id,
             status: p?.status || 'archived',
             reason: p?.status === 'varification_failed' ? reasonOf(checks.get(p.product_id)) : null,
+            review: p ? reviewOf(p.status, checks.get(p.product_id)) : null,
             url: productUrl(p),
-            updated_at: p?.updatedAt || l.updatedAt,
+            updated_at: changedAt(p) || l.updatedAt,
         }));
     return { products: rows, next_cursor: listings.length === n ? String(listings[listings.length - 1]._id) : null };
 }

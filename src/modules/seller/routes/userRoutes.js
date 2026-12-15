@@ -15,8 +15,8 @@ const upload = multer({
   }
 });
 
-//User Registration 
-router.post('/register', registerValidator.userRegister, validate, userController.register);
+// Sign-up step 1: the signed-in seller's name, email and password. The login (phone + OTP) comes first.
+router.post('/register', auth, registerValidator.userRegister, validate, userController.register);
 router.post('/login', registerValidator.userLogin, validate, userController.login);
 router.post('/request-otp', registerValidator.otpGenrate, validate, userController.otpGenrate);
 router.post('/verify-otp', registerValidator.verifyOtp, validate, userController.verifyOtp);

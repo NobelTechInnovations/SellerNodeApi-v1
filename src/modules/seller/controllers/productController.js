@@ -44,7 +44,7 @@ import ProductPrice from '../../../models/products/productPrice.js';
 import SellerCategory from '../../../models/products/sellerCategory.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { indexProductToAlgolia, removeProductFromAlgolia } from '../../../utils/algoliaService.js';
-import { reviewAfterSave, sellerView, checksFor } from '../../../services/catalog/listingReview.js';
+import { reviewAfterSave, sellerView, checksFor, whenLive } from '../../../services/catalog/listingReview.js';
 import ListingCheck from '../../../models/products/listingCheck.js';
 
 /*
@@ -111,8 +111,9 @@ function savedMessage(status, check) {
     if (status === 'published') return 'Saved. Your product is live.';
     if (status === 'varification_failed') return 'Saved. Fix the points shown before it can go live.';
     if (status === 'in-review') {
-        if (check?.hold === 'seller') return 'Saved. It goes live when Oykloom approves your seller account.';
+        if (check?.hold === 'seller') return 'Saved. It goes live once your seller account is approved.';
         if (check?.hold) return 'Saved. Oykloom’s team is taking a closer look.';
+        if (check?.result === 'passed' && check.ready_at) return `Saved. Every check passed: it goes live by itself ${whenLive(check.ready_at)}.`;
         return 'Saved. Checking your listing now.';
     }
     return 'Saved';
@@ -120,7 +121,10 @@ function savedMessage(status, check) {
 
 /** Runs the automatic review after a save that left the product in review. */
 async function reviewed(product) {
-    if (product.status !== 'in-review') return { status: product.status, review: sellerView(product.status, null), check: null };
+    if (product.status !== 'in-review') {
+        const last = await ListingCheck.findOne({ product_id: product.product_id }).lean();
+        return { status: product.status, review: sellerView(product.status, last), check: null };
+    }
     const out = await reviewAfterSave(product.product_id);
     const status = out?.status || product.status;
     const check = out?.check || await ListingCheck.findOne({ product_id: product.product_id }).lean();
@@ -274,7 +278,7 @@ export const getAllProducts = async (req, res) => {
             Images.find({ product_id: { $in: pageIds } }, { product_id: 1, thumbnail_image: 1, gallery_images: 1 }).lean(),
             inventorySummaries(pageIds),
             Category.find({ _id: { $in: await Product.distinct('category_id', base) } }, { name: 1 }).sort({ name: 1 }).lean(),
-            checksFor(pageIds.filter((id, i) => ['in-review', 'varification_failed'].includes(products[i].status))),
+            checksFor(pageIds),
         ]);
         const catName = new Map(categories.map((c) => [String(c._id), c.name]));
 

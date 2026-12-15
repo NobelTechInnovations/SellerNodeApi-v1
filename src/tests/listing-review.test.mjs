@@ -19,10 +19,13 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
+process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 // Photos for "Fill with AI" live on local disk here, whatever .env says.
 process.env.MEDIA_STORAGE = 'local';
 process.env.MEDIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oykloom-media-'));
 process.env.MEDIA_PUBLIC_URL = '/media';
+// New products go live at once here; the tests of the review time set it themselves.
+process.env.LISTING_REVIEW_MINUTES = '0';
 
 const review = await import('../services/catalog/listingReview.js');
 const ai = await import('../services/ai/ai.js');
@@ -42,7 +45,24 @@ const { default: User } = await import('../models/users/user.js');
 const { default: ListingCheck } = await import('../models/products/listingCheck.js');
 const { default: AiSetting } = await import('../models/settings/aiSetting.js');
 
+const { default: sharp } = await import('sharp');
+const photos = await import('../services/catalog/mainImage.js');
+const { saveReviewSettings } = await import('../services/settings/reviewSettings.js');
+
 const quiet = { log() {}, warn() {} };
+
+/** A product photo: a coloured block (x, y, w, h in %) on a background. */
+async function photo({ size = [1200, 1500], on = '#ffffff', block = [25, 15, 50, 70], colour = '#8c1d40', format = 'jpeg' } = {}) {
+    const [w, h] = size;
+    const [x, y, bw, bh] = block;
+    const box = await sharp({ create: { width: Math.round((w * bw) / 100), height: Math.round((h * bh) / 100), channels: 3, background: colour } }).png().toBuffer();
+    return sharp({ create: { width: w, height: h, channels: 3, background: on } })
+        .composite([{ input: box, left: Math.round((w * x) / 100), top: Math.round((h * y) / 100) }])[format]().toBuffer();
+}
+// Photos by address; any other address is a good photo on white.
+const pictures = new Map();
+const goodPhoto = await photo();
+photos._setPhotoReader(async (url) => (pictures.has(url) ? pictures.get(url) : goodPhoto));
 let mongo, seller, leaf, fabric, cotton;
 let calls = [];
 let answer = () => ({ ok: true, problems: [] });
@@ -63,7 +83,7 @@ function stubClaude() {
 }
 
 let n = 0;
-async function makeProduct({ title = 'Block print cotton tee, size M', description = 'Soft cotton tee for everyday wear.', status = 'in-review', attributes = [{ name: 'Fabric', value: 'Cotton' }], mrp = 999, selling = 499, images = ['https://img.example/a.jpg'] } = {}) {
+async function makeProduct({ title = `Block print cotton tee, size M, design ${n + 1}`, description = 'Soft cotton tee for everyday wear.', status = 'in-review', attributes = [{ name: 'Fabric', value: 'Cotton' }], mrp = 999, selling = 499, images = ['https://img.example/a.jpg'] } = {}) {
     n += 1;
     const p = await Product.create({ category_id: leaf._id, status, slug: `tee-${n}`, slug_hash: `h${n}`, brand: 'Indigo Co' });
     await ProductDescription.create({ product_id: p.product_id, title, description, language: 'en' });
@@ -102,6 +122,9 @@ beforeEach(async () => {
     globalThis.fetch = realFetch;
     calls = [];
     answer = () => ({ ok: true, problems: [] });
+    process.env.LISTING_REVIEW_MINUTES = '0';
+    pictures.clear();
+    await Product.updateMany({ status: 'in-review' }, { status: 'archived' }); // left waiting by the test before
     await AiSetting.deleteMany({});
     await ai.saveAiSettings({ provider: 'anthropic', clear_key: true }); // resets the cached settings: no key = no AI
 });
@@ -142,7 +165,9 @@ test('AI: background check after a save, Claude request shape, flags held for st
     assert.equal(call.body.output_config.effort, 'low');
     assert.equal(call.body.output_config.format.type, 'json_schema');
     assert.equal(call.body.temperature, undefined, 'no sampling parameters');
-    assert.match(call.body.messages[0].content, /Title: Block print cotton tee/);
+    const asked = call.body.messages[0].content;
+    assert.equal(asked.find((x) => x.type === 'image')?.source.media_type, 'image/jpeg', 'the main photo goes along, made smaller');
+    assert.match(asked.find((x) => x.type === 'text').text, /Title: Block print cotton tee/);
 
     answer = () => ({ ok: false, problems: ['Looks like a counterfeit of a luxury brand.'] });
     const flagged = await makeProduct({ title: 'Designer bag, inspired by a famous label' });
@@ -191,6 +216,143 @@ test('staff: a rejection stands until the seller changes the listing', async () 
     await Product.updateOne({ product_id: id }, { status: 'in-review', updatedAt: new Date(Date.now() + 2000) });
     await review.reviewListing(id, { logger: quiet });
     assert.equal(await statusOf(id), 'published', 'changed, it is checked afresh');
+});
+
+test('review time: a new product waits, then goes live by itself; the clock starts again after it was sent back', async () => {
+    process.env.LISTING_REVIEW_MINUTES = '30';
+    const id = await makeProduct();
+    const out = await review.reviewAfterSave(id, quiet);
+    assert.equal(out.status, 'in-review');
+    let c = await checkOf(id);
+    assert.equal(c.result, 'passed');
+    assert.equal(Math.round((c.ready_at - c.submitted_at) / 60000), 30);
+    const view = review.sellerView('in-review', c);
+    assert.equal(view.state, 'scheduled');
+    assert.equal(+view.live_at, +c.ready_at);
+    assert.match(view.message, /goes live by itself at about|goes live by itself on/);
+    assert.equal(await review.reviewDue({ logger: quiet }), 0, 'nothing to do before its time');
+
+    // A change while it waits doesn't start the time again.
+    await ProductDescription.updateOne({ product_id: id }, { description: 'Soft cotton tee for everyday wear, hand block printed in Jaipur.' });
+    await Product.updateOne({ product_id: id }, { updatedAt: new Date(Date.now() + 1000) });
+    assert.equal(await review.reviewDue({ logger: quiet }), 1);
+    assert.equal(+(await checkOf(id)).ready_at, +c.ready_at);
+
+    // Half an hour later.
+    const ago = new Date(Date.now() - 31 * 60 * 1000);
+    await ListingCheck.updateOne({ product_id: id }, { submitted_at: ago, ready_at: new Date(+ago + 30 * 60 * 1000) });
+    assert.equal(await review.reviewDue({ logger: quiet }), 1);
+    assert.equal(await statusOf(id), 'published');
+    c = await checkOf(id);
+    assert.equal(c.result, 'live');
+    assert.ok(c.live_at);
+
+    // Once it has been live, a change is checked straight away.
+    await ProductDescription.updateOne({ product_id: id }, { description: 'Tee' });
+    await Product.updateOne({ product_id: id }, { status: 'in-review', updatedAt: new Date(Date.now() + 2000) });
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'published', 'and a short text only warns');
+    c = await checkOf(id);
+    assert.ok(+c.live_at);
+
+    // Sent back, then fixed an hour later: half an hour from then.
+    const back = await makeProduct({ selling: 1200 });
+    await review.reviewListing(back, { logger: quiet });
+    assert.equal(await statusOf(back), 'varification_failed');
+    await ListingCheck.updateOne({ product_id: back }, { submitted_at: new Date(Date.now() - 60 * 60 * 1000) });
+    await ProductPrice.updateOne({ product_id: back }, { selling_price: 499 });
+    await Product.updateOne({ product_id: back }, { status: 'in-review', updatedAt: new Date(Date.now() + 1000) });
+    await review.reviewListing(back, { logger: quiet });
+    c = await checkOf(back);
+    assert.equal(c.result, 'passed');
+    assert.ok(c.ready_at - Date.now() > 29 * 60 * 1000);
+});
+
+test('quality: a new product needs a telling title, a description and a photo that opens; a twin is sent back', async () => {
+    const reasonsOf = async (id) => {
+        await review.reviewListing(id, { logger: quiet });
+        return (await checkOf(id)).reasons.join(' | ');
+    };
+    const thin = await makeProduct({ title: 'Kurta', description: 'Nice', images: ['https://img.example/tiny.jpg'] });
+    pictures.set('https://img.example/tiny.jpg', await photo({ size: [200, 240] }));
+    const thinReasons = await reasonsOf(thin);
+    assert.match(thinReasons, /Say more in the title/);
+    assert.match(thinReasons, /Write a description/);
+    assert.match(thinReasons, /too small \(200 × 240\)/);
+
+    const grocery = await makeProduct({ title: 'Aloo 1kg', description: 'Fresh potatoes, sorted and cleaned by hand.' });
+    await review.reviewListing(grocery, { logger: quiet });
+    assert.equal(await statusOf(grocery), 'published', 'two words that say what it is are enough');
+
+    const text = await makeProduct({ images: ['https://img.example/page.jpg'] });
+    pictures.set('https://img.example/page.jpg', Buffer.from('<html>not a photo</html>'));
+    assert.match(await reasonsOf(text), /can’t be opened/);
+
+    // Not there: once is a warning, twice (after a while) sends it back.
+    process.env.LISTING_REVIEW_MINUTES = '30';
+    const gone = await makeProduct({ images: ['https://img.example/gone.jpg', 'https://img.example/b.jpg'] });
+    pictures.set('https://img.example/gone.jpg', null);
+    await review.reviewListing(gone, { logger: quiet });
+    let c = await checkOf(gone);
+    assert.equal(c.result, 'passed');
+    assert.deepEqual(c.warnings.map((w) => w.code), ['short_description', 'main_image_unreachable']);
+    await ProductImage.updateOne({ product_id: gone }, { 'main_check.checked_at': new Date(Date.now() - 30 * 60 * 1000) });
+    await ListingCheck.updateOne({ product_id: gone }, { ready_at: new Date(Date.now() - 1000) });
+    assert.equal(await review.reviewDue({ logger: quiet }), 1);
+    assert.match((await checkOf(gone)).reasons.join(), /can’t be loaded/);
+    process.env.LISTING_REVIEW_MINUTES = '0';
+
+    const first = await makeProduct({ title: 'Brass diya, set of 4', images: ['https://img.example/diya.jpg'] });
+    await review.reviewListing(first, { logger: quiet });
+    const second = await makeProduct({ title: 'Brass Diya - set of 4', images: ['https://img.example/diya-again.jpg'] });
+    assert.match(await reasonsOf(second), /looks the same as your product “Brass diya, set of 4”/);
+    assert.equal(await statusOf(first), 'published');
+});
+
+test('main photo: not on white is only a warning; the answer is kept with the photo', async () => {
+    pictures.set('https://img.example/street.jpg', await photo({ on: '#7d8a6b' }));
+    const id = await makeProduct({ images: ['https://img.example/street.jpg', 'https://img.example/b.jpg'] });
+    const out = await review.reviewListing(id, { logger: quiet });
+    assert.equal(out.status, 'published');
+    const view = review.sellerView('published', await checkOf(id));
+    assert.equal(view.state, 'live');
+    assert.ok(view.warnings.some((w) => w.code === 'main_image_not_white'));
+    const saved = (await ProductImage.findOne({ product_id: id }).lean()).main_check;
+    assert.equal(saved.white, false);
+    assert.equal(saved.url, 'https://img.example/street.jpg');
+    assert.equal(saved.width, 1200);
+
+    const seen = async (opts) => (await photos.analysePhoto(await photo(opts))).white;
+    assert.equal(await seen({}), true);
+    assert.equal(await seen({ format: 'png', on: '#f7f7f7' }), true, 'nearly white counts');
+    assert.equal(await seen({ on: '#eeeeee' }), false, 'light grey doesn’t');
+    assert.equal(await seen({ block: [25, 20, 50, 80] }), true, 'a model cut off at the bottom still counts');
+    assert.equal(await seen({ block: [0, 0, 100, 100] }), false, 'a photo filled to the edges doesn’t');
+    assert.equal(await photos.analysePhoto(Buffer.from('nope')), null);
+
+    // A product listed before this check: its photo is looked at in the background.
+    const old = await makeProduct({ status: 'published', images: ['https://img.example/street.jpg', 'https://img.example/b.jpg'] });
+    assert.ok(await review.markLiveProducts({ logger: quiet }) >= 1);
+    assert.ok((await checkOf(old)).live_at);
+    assert.ok(await photos.checkPhotosDue({ logger: quiet, limit: 50 }) >= 1);
+    assert.equal((await ProductImage.findOne({ product_id: old }).lean()).main_check.white, false);
+});
+
+test('publishing by itself off: staff see it passed; switched on again, it goes live', async () => {
+    await saveReviewSettings({ listing_auto_publish: false });
+    try {
+        const id = await makeProduct();
+        await review.reviewListing(id, { logger: quiet });
+        const c = await checkOf(id);
+        assert.equal(c.hold, 'off');
+        assert.equal(review.sellerView('in-review', c).state, 'team');
+        assert.equal(await review.reviewDue({ logger: quiet }), 0);
+        await saveReviewSettings({ listing_auto_publish: true });
+        assert.equal(await review.reviewDue({ logger: quiet }), 1);
+        assert.equal(await statusOf(id), 'published');
+    } finally {
+        await saveReviewSettings({ listing_auto_publish: true });
+    }
 });
 
 test('a product changed during the check is not overwritten', async () => {

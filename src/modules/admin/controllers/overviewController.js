@@ -4,6 +4,8 @@ import User from '../../../models/users/user.js';
 import Product from '../../../models/products/product.js';
 import Order from '../../../models/orders/order.js';
 import BuyerAccount from '../../../models/customers/buyerAccount.js';
+import SellerReview from '../../../models/users/sellerReview.js';
+import { WAITING_STATUSES } from '../../../services/sellers/sellerReview.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 
 const CLOSED = ['cancelled', 'rejected', 'failed', 'payment_failed'];
@@ -42,6 +44,9 @@ export const getOverview = async (req, res) => {
             ]),
             Order.countDocuments({ status: { $nin: DONE } }),
         ]);
+        // Of the sellers not approved yet, those the automatic check left to staff.
+        const waitingIds = (await User.find({ deleted_at: null, status: { $in: WAITING_STATUSES } }, { _id: 1 }).lean()).map((u) => u._id);
+        const needStaff = waitingIds.length ? await SellerReview.countDocuments({ seller_id: { $in: waitingIds }, result: 'staff' }) : 0;
         const by = (rows) => Object.fromEntries(rows.map((r) => [r._id || 'unknown', r.n]));
         const sellers = by(sellerRows);
         const products = by(productRows);
@@ -50,7 +55,8 @@ export const getOverview = async (req, res) => {
             sellers: {
                 total: Object.values(sellers).reduce((a, b) => a + b, 0),
                 active: sellers.active || 0,
-                waiting: (sellers.pending || 0) + (sellers['in-review'] || 0),
+                waiting: waitingIds.length,
+                need_staff: needStaff,
                 suspended: (sellers.suspended || 0) + (sellers.banned || 0),
             },
             buyers: { total: buyers, new_this_week: newBuyers, blocked: blockedBuyers },

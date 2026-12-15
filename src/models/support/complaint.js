@@ -26,6 +26,7 @@ const complaintSchema = new Schema({
     acknowledged_at: Date,
     resolved_at: Date,
     resolution: String,
+    outcome: { type: String, enum: ['upheld', 'rejected', null], default: null }, // set when decided
     assigned_to: { id: String, name: String },
     // { from: 'buyer'|'staff', text, internal, by_name, at }
     notes: [{ _id: false, from: String, text: String, internal: Boolean, by: String, by_name: String, at: Date }],

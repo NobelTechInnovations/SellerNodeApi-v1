@@ -21,6 +21,23 @@ const productImageSchema = new mongoose.Schema({
     gallery_images: {
         type: [String],
         default: []
+    },
+
+    // What the check of the main photo found (services/catalog/mainImage.js), and
+    // the address it was made for. buyer-service ranks white main photos higher.
+    main_check: {
+        type: new mongoose.Schema({
+            url: String,
+            white: { type: Boolean, default: null },
+            share: Number, // how much of the edge is white, 0..1
+            width: Number,
+            height: Number,
+            look: String, // a small fingerprint of the picture
+            error: { type: String, default: null }, // unreachable | unreadable
+            tries: { type: Number, default: 0 },
+            checked_at: Date,
+        }, { _id: false }),
+        default: undefined
     }
 }, {
     timestamps: true,

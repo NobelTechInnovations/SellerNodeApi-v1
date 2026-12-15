@@ -5,7 +5,7 @@ import PartnerLink from '../../models/partner/partnerLink.js';
 import PartnerListing from '../../models/partner/partnerListing.js';
 import PartnerOrder from '../../models/partner/partnerOrder.js';
 import { ensureSeqs, ordersJson } from './orders.js';
-import { reasonOf } from './products.js';
+import { productUrl, reasonOf, reviewMark, reviewOf } from './products.js';
 import { checksFor } from '../../services/catalog/listingReview.js';
 import { open, sign } from './tokens.js';
 
@@ -69,16 +69,27 @@ async function sendOrders(link, fetchImpl) {
     }
 }
 
+/**
+ * A product's new status, or news about its review while it stays "in-review":
+ * checked and going live at a set time, waiting for Oykloom's team…
+ */
 async function sendProductChanges(link, fetchImpl) {
-    const listings = await PartnerListing.find({ seller_id: link.seller_id, client_id: link.client_id }, { external_id: 1, product_id: 1, last_status: 1 }).lean();
+    const listings = await PartnerListing.find({ seller_id: link.seller_id, client_id: link.client_id }, { external_id: 1, product_id: 1, last_status: 1, last_review: 1 }).lean();
     if (!listings.length) return;
-    const products = new Map((await Product.find({ product_id: { $in: listings.map((l) => l.product_id) } }, { product_id: 1, status: 1 }).lean()).map((p) => [p.product_id, p]));
-    for (const l of listings) {
-        const status = products.get(l.product_id)?.status || 'archived';
-        if (status === l.last_status) continue;
-        const reason = status === 'varification_failed' ? reasonOf((await checksFor([l.product_id])).get(l.product_id)) : null;
-        await deliver(link, 'product.status_changed', { product: { external_id: l.external_id, product_id: l.product_id, status, reason } }, fetchImpl);
-        await PartnerListing.updateOne({ _id: l._id }, { last_status: status });
+    const products = new Map((await Product.find({ product_id: { $in: listings.map((l) => l.product_id) } }, { product_id: 1, status: 1, slug: 1 }).lean()).map((p) => [p.product_id, p]));
+    const statusOf = (l) => products.get(l.product_id)?.status || 'archived';
+    const news = listings.filter((l) => statusOf(l) !== l.last_status || statusOf(l) === 'in-review');
+    const checks = await checksFor(news.map((l) => l.product_id));
+    for (const l of news) {
+        const status = statusOf(l);
+        const check = checks.get(l.product_id);
+        const review = reviewOf(status, check);
+        const mark = reviewMark(review);
+        // "Checking" lasts a few seconds: the answer itself is worth a message, this isn't.
+        if (status === l.last_status && (mark === l.last_review || review?.state === 'checking')) continue;
+        const reason = status === 'varification_failed' ? reasonOf(check) : null;
+        await deliver(link, 'product.status_changed', { product: { external_id: l.external_id, product_id: l.product_id, status, reason, review, url: productUrl(products.get(l.product_id)) } }, fetchImpl);
+        await PartnerListing.updateOne({ _id: l._id }, { last_status: status, last_review: mark });
     }
 }
 

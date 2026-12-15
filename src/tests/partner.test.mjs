@@ -20,7 +20,10 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
+process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 process.env.PARTNER_WEBHOOKS = 'off';
+// New products go live at once here; the test of the review time sets it itself.
+process.env.LISTING_REVIEW_MINUTES = '0';
 
 const { default: partnerModule } = await import('../modules/partner/index.js');
 const { default: partnerRoutes } = await import('../modules/seller/routes/partnerRoutes.js');
@@ -36,6 +39,16 @@ const { default: Product } = await import('../models/products/product.js');
 const { default: ProductCombination } = await import('../models/products/productCombination.js');
 const { default: Order } = await import('../models/orders/order.js');
 const { default: OrderProduct } = await import('../models/orders/orderProduct.js');
+
+const { default: sharp } = await import('sharp');
+const { _setPhotoReader } = await import('../services/catalog/mainImage.js');
+// Photos on white; one whose address says "street" isn't. Each address is its own picture.
+_setPhotoReader(async (url) => {
+    const shade = [...url].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 200, 7);
+    const block = await sharp({ create: { width: 300 + shade, height: 500, channels: 3, background: { r: 160, g: shade, b: 40 } } }).png().toBuffer();
+    return sharp({ create: { width: 1000, height: 1200, channels: 3, background: url.includes('street') ? '#6f7b5d' : '#ffffff' } })
+        .composite([{ input: block, left: 200 + shade, top: 300 }]).jpeg().toBuffer();
+});
 
 let mongo, server, base, hook, hookUrl, sellerToken, seller;
 const events = [];
@@ -159,7 +172,7 @@ test('categories: leaves carry inherited attributes with options', async () => {
 
 const productBody = (over = {}) => ({
     title: 'Block print tee',
-    description: 'Soft cotton tee.',
+    description: 'Soft cotton tee, hand block printed in Jaipur.',
     description_html: '<p>Soft cotton tee.</p>',
     brand: 'Asha',
     manufacturer: 'Asha Crafts, Jaipur',
@@ -235,12 +248,41 @@ test('products: missing details → draft; complete → checked and live; price 
     assert.equal(r.body.error.code, 'duplicate_sku');
 });
 
+test('review: the state, when it goes live and what could be better reach the partner', async () => {
+    process.env.LISTING_REVIEW_MINUTES = '30';
+    const variants = [{ ...productBody().variants[0], external_id: 'saree-1', seller_sku: 'OYK-SAREE-1' }];
+    const body = productBody({ title: 'Cotton saree with zari border', images: ['https://cdn.example/street-saree.jpg', 'https://cdn.example/saree-2.jpg'], variants });
+    let r = await call('PUT', '/v1/partner/seller/products/saree', { token: state.access, body });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.status, 'in-review', 'a new product takes the review time');
+    assert.equal(r.body.review.state, 'scheduled');
+    assert.ok(new Date(r.body.review.live_at) > new Date(Date.now() + 29 * 60 * 1000));
+    assert.deepEqual(r.body.review.reasons, []);
+    assert.ok(r.body.review.warnings.some((w) => w.code === 'main_image_not_white' && /white background/.test(w.text)));
+
+    r = await call('GET', '/v1/partner/seller/products', { token: state.access });
+    assert.equal(r.body.products.find((p) => p.external_id === 'saree').review.state, 'scheduled');
+
+    // Its details are gone by the time it would go live: it comes back with the reasons.
+    process.env.LISTING_REVIEW_MINUTES = '0';
+    r = await call('PUT', '/v1/partner/seller/products/saree', { token: state.access, body: { ...body, description: 'Call 98765 43210', description_html: '' } });
+    assert.equal(r.body.status, 'varification_failed');
+    assert.equal(r.body.review.state, 'fix');
+    assert.ok(r.body.review.reasons.length >= 1);
+    r = await call('DELETE', '/v1/partner/seller/products/saree', { token: state.access });
+    assert.equal(r.body.status, 'archived');
+
+    r = await call('GET', '/v1/partner/seller', { token: state.access });
+    assert.equal(r.body.seller.review.state, 'approved');
+});
+
 test('batch: up to 50 products in one call, each with its own result', async () => {
     // The same title on purpose: products made side by side still get their own slug and SKU.
     const tee = (n, over = {}) => ({
         external_id: `bulk-${n}`,
         ...productBody({
             title: 'Bulk tee',
+            images: [`https://cdn.example/bulk-${n}.jpg`],
             variants: productBody().variants.map((v) => ({ ...v, external_id: `bulk-${n}-${v.title}`, seller_sku: `BULK-${n}-${v.title}` })),
         }),
         ...over,

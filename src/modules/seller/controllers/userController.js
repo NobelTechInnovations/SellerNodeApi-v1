@@ -6,41 +6,42 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
-import { upsertSellerZone } from '../../../services/serviceableZoneService.js';
+import { coordsFromBody, upsertSellerZone } from '../../../services/serviceableZoneService.js';
+import { reviewAndView } from '../../../services/sellers/sellerReview.js';
+import { accountProblem, cleanId, gstinProblem, ifscProblem, panProblem, pincodeProblem } from '../../../services/sellers/indiaIds.js';
+import { locateAddress } from '../../../services/sellers/places.js';
 
 // Login OTPs live in Redis (memory fallback), not in MongoDB; sent on WhatsApp when configured.
 const otpLogin = createOtpLogin({ prefix: 'seller', digits: 4 });
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
-// REGISTER
+// REGISTER: the signed-in seller's name, email and password (sign-up step 1).
+// The account itself was made when the phone's OTP was verified.
 export const register = async (req, res) => {
   try {
-    const { name, email, phone, password } = req.body;
-    const user = await User.findOneAndUpdate(
-      { phone }, // find by phone number
-      {
-        name,
-        email,
-        password,
-        status: 'in-review',
-        profile_complete: false,
-      },
-      { new: true } // return the updated document
-    );
+    const { name, password } = req.body;
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (await User.exists({ _id: { $ne: req.user._id }, email, deleted_at: null })) {
+      return sendError(res, 'Another seller account already uses this email address. Use a different one.', {}, 409);
+    }
+    const user = req.user;
+    user.name = String(name).trim();
+    user.email = email;
+    user.password = password; // hashed by the model before it is saved
+    await user.save();
+    const review = await reviewAndView(user._id);
 
-    return sendSuccess(res,'User registered successfully !',{
+    return sendSuccess(res, 'Details saved', {
       name: user.name,
       email: user.email,
       phone: user.phone,
-      status: user.status,
+      status: review.state === 'approved' ? 'active' : user.status,
       profile_complete: user.profile_complete,
-      created_at: user.createdAt,
-      updated_at: user.updatedAt,
-    },201);
-    
+      review,
+    }, 201);
   } catch (error) {
-    return sendError(res,error.message,{},400);
+    return sendError(res, error.message, {}, 400);
   }
 };
 
@@ -147,44 +148,88 @@ export const sellerWarehouse = async (req, res) => {
   }
 };
 
-// Create bank details
+// Bank account (sign-up step 3). Sent again with the same number, it corrects
+// the saved account instead of adding a second one.
 export const sellerBankDetails = async (req, res) => {
   try {
-      req.body.seller_id = req.user._id;
-      const bankDetails = await SellerBankDetails.create(req.body);
+      const sellerId = req.user._id;
+      const account = String(req.body.account_number ?? '').replace(/\s+/g, '');
+      const ifsc = cleanId(req.body.ifsc_code);
+      const holder = String(req.body.account_holder_name ?? '').trim();
+      const problem = (holder.length < 2 ? 'Add the account holder’s name.' : null) || accountProblem(account) || ifscProblem(ifsc);
+      if (problem) return sendError(res, problem, {}, 400);
 
-      // Get business details
-      const businessDetails = await SellerBusinessDetails.findOne({ seller_id: req.user._id });
-      if (!businessDetails || !businessDetails.business_address || !businessDetails.pincode) {
-          return sendSuccess(res, 'Bank details added successfully, but business address not found', { bankDetails });
-      }
+      const first = !(await SellerBankDetails.exists({ seller_id: sellerId, deleted_at: null, account_number: { $ne: account } }));
+      const bankDetails = await SellerBankDetails.findOneAndUpdate(
+          { seller_id: sellerId, account_number: account, deleted_at: null },
+          {
+              $set: { account_holder_name: holder, ifsc_code: ifsc, bank_name: String(req.body.bank_name ?? '').trim().slice(0, 80), ...(first ? { is_primary: true } : {}) },
+          },
+          { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+      );
 
-      // Create or update the same-day delivery area around the store. The
-      // seller picks the radius (bounded to the platform's 20-50 km; older
-      // clients that don't send one get 20 km). No zone is written without a
-      // real store location.
-      const zoneResult = await upsertSellerZone(req.user._id, { radiusKm: req.body.radius_km });
-      if (!zoneResult.ok) {
-          return sendSuccess(res, `Bank details added successfully, but the delivery area was not set: ${zoneResult.error}`, { bankDetails });
-      }
-      const serviceableZone = zoneResult.zone;
-
-      return sendSuccess(res, 'Bank details and serviceable zone added successfully', { 
+      // The same-day delivery area around the store. The seller picks the
+      // radius (bounded to the platform's 20-50 km; older clients that don't
+      // send one get 20 km). No zone is written without a real store location.
+      const zoneResult = await upsertSellerZone(sellerId, { radiusKm: req.body.radius_km });
+      const review = await reviewAndView(sellerId);
+      return sendSuccess(res, zoneResult.ok ? 'Bank details and delivery area saved' : `Bank details saved, but the delivery area was not set: ${zoneResult.error}`, {
           bankDetails,
-          serviceableZone 
+          ...(zoneResult.ok ? { serviceableZone: zoneResult.zone } : {}),
+          review,
       });
   } catch (err) {
       return sendError(res, 'Failed to add bank details', err.message, 400);
   }
 };
 
+// Shop name, address, location and PAN or GSTIN (sign-up step 2). Only these
+// fields come from the seller; sent again, they replace what was saved.
 export const businessDetails = async (req, res) => {
   try {
-      req.body.seller_id = req.user._id;
-      const businessDetails = await SellerBusinessDetails.create(req.body);
-      return sendSuccess(res, 'Business details added successfully', { businessDetails });
+      const sellerId = req.user._id;
+      const text = (v, max) => String(v ?? '').replace(/[ \t]+/g, ' ').trim().slice(0, max);
+      const name = text(req.body.business_name, 120);
+      const address = text(req.body.business_address, 400);
+      const pincode = text(req.body.pincode, 6);
+      const docs = req.body.documents && typeof req.body.documents === 'object' ? req.body.documents : {};
+      const gstin = cleanId(docs.tax_id || docs.gstin);
+      const pan = cleanId(docs.pan);
+      const problem = (name.length < 2 ? 'Add your shop or business name.' : null)
+          || (address.length < 5 ? 'Add your shop or warehouse address.' : null)
+          || pincodeProblem(pincode)
+          || (gstin ? gstinProblem(gstin) : panProblem(pan));
+      if (problem) return sendError(res, problem, {}, 400);
+
+      // The shop's point: what the seller gave, else looked up from the address.
+      let coordinates = coordsFromBody(req.body) || null;
+      let source = coordinates ? 'seller' : null;
+      if (!coordinates) {
+          const found = await locateAddress({ address, pincode });
+          if (found) { coordinates = [found.longitude, found.latitude]; source = found.source; }
+      }
+
+      const businessDetails = await SellerBusinessDetails.findOneAndUpdate(
+          { seller_id: sellerId },
+          {
+              $set: {
+                  business_name: name,
+                  business_address: address,
+                  pincode,
+                  currency: 'INR',
+                  language: 'en',
+                  ...(gstin ? { 'documents.tax_id': gstin } : {}),
+                  ...(pan ? { 'documents.pan': pan } : {}),
+                  ...(coordinates ? { location: { type: 'Point', coordinates }, location_source: source } : {}),
+              },
+              ...(gstin && !pan ? { $unset: { 'documents.pan': 1 } } : {}),
+              ...(pan && !gstin ? { $unset: { 'documents.tax_id': 1 } } : {}),
+          },
+          { new: true, upsert: true, setDefaultsOnInsert: true },
+      );
+      const review = await reviewAndView(sellerId);
+      return sendSuccess(res, 'Business details saved', { businessDetails, review });
   } catch (err) {
-      return sendError(res, 'Failed to add Business details', err.message, 400);
+      return sendError(res, 'Failed to save the business details', err.message, 400);
   }
 };
-

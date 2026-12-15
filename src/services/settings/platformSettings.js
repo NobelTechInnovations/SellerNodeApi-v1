@@ -20,6 +20,7 @@ import {
     businessMissing,
 } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
+import { testGoogleKey } from '@oykloom/events/places';
 import { bus } from '../../events/bus.js';
 import Category from '../../models/products/category.js';
 import { sendEmail } from '../messaging/email.js';
@@ -205,6 +206,7 @@ export async function testIntegration(section, { to } = {}) {
         });
         return { ok: r.sent, detail: r.sent ? `Test email sent to ${to}.` : `Not sent (${r.message || r.reason}).` };
     }
+    if (section === 'google_maps') return testGoogleKey(values.api_key);
     return { ok: true, detail: 'Saved. Place a small test order with online payment to check PayU.' };
 }
 

@@ -8,13 +8,25 @@ import ProductSellerSku from '../../../models/products/productSellerSku.js';
 import Product from '../../../models/products/product.js';
 import ServiceableZone from '../../../models/admin/ServiceableZone.js';
 import { recordStaffDecision } from '../../../services/catalog/listingReview.js';
+import SellerReview from '../../../models/users/sellerReview.js';
+import { WAITING_STATUSES, decideSeller, reviewAndView, reviewFor, reviewsFor, taxIdsOf } from '../../../services/sellers/sellerReview.js';
 import {
   coordsFromBody,
-  syncZoneStatus,
   upsertSellerZone,
   zoneLimits,
   zoneView,
 } from '../../../services/serviceableZoneService.js';
+/** The approval check as staff see it (services/sellers/sellerReview.js). */
+const staffReview = (r) => (r ? {
+  result: r.result,
+  by: r.by,
+  reasons: (r.reasons || []).map((x) => x.text),
+  flags: r.flags || [],
+  note: r.note || '',
+  checked_at: r.checked_at,
+  submitted_at: r.submitted_at,
+} : null);
+
 /**
  * Get list of all sellers who are onboarded in User model
  * @route GET /api/admin/sellers
@@ -27,9 +39,16 @@ export const getAllSellers = async (req, res) => {
     // Build query based on filters
     const query = { deleted_at: null };
     
-    // Add status filter if provided
-    if (status) {
-      query.status = status;
+    // status: an account status, "waiting" (not approved yet), or what a waiting
+    // seller waits for: "staff" (you have to look) / "details" (the seller has to add something)
+    if (['staff', 'details'].includes(status)) {
+      const rows = await SellerReview.find({ result: status }, { seller_id: 1 }).lean();
+      query.status = { $in: WAITING_STATUSES };
+      query._id = { $in: rows.map((r) => r.seller_id) };
+    } else if (['waiting', 'in-review', 'pending'].includes(status)) {
+      query.status = { $in: WAITING_STATUSES };
+    } else if (status) {
+      query.status = String(status);
     }
     
     // Calculate pagination
@@ -47,11 +66,12 @@ export const getAllSellers = async (req, res) => {
 
     // Get business details for all sellers
     const sellerIds = sellers.map(seller => seller._id);
-    const [businessDetails, zones] = await Promise.all([
+    const [businessDetails, zones, reviews] = await Promise.all([
       SellerBusinessDetails.find({
         seller_id: { $in: sellerIds }
-      }).select('seller_id business_address pincode location'),
+      }).select('seller_id business_name business_address pincode location'),
       ServiceableZone.find({ seller_id: { $in: sellerIds } }).lean(),
+      reviewsFor(sellerIds),
     ]);
     const zoneBySeller = new Map(zones.map((z) => [String(z.seller_id), zoneView(z)]));
 
@@ -68,6 +88,8 @@ export const getAllSellers = async (req, res) => {
       
       return {
         ...sellerObj,
+        business_name: businessDetail.business_name || null,
+        review: staffReview(reviews.get(seller._id.toString())),
         business_address: businessDetail.business_address || null,
         pincode: businessDetail.pincode || null,
         location: businessDetail.location || null,
@@ -83,7 +105,16 @@ export const getAllSellers = async (req, res) => {
       totalPages: Math.ceil(totalCount / parseInt(limit))
     };
     
-    return sendSuccess(res, 'Sellers retrieved successfully', { sellers: sellersWithAddress, pagination });
+    // Waiting sellers by what they wait for, for the tabs.
+    const waiting = await User.find({ deleted_at: null, status: { $in: WAITING_STATUSES } }, { _id: 1 }).lean();
+    const groups = await SellerReview.aggregate([
+      { $match: { seller_id: { $in: waiting.map((u) => u._id) } } },
+      { $group: { _id: '$result', n: { $sum: 1 } } },
+    ]);
+    const counts = { waiting: waiting.length, staff: 0, details: 0 };
+    for (const g of groups) if (g._id in counts) counts[g._id] = g.n;
+
+    return sendSuccess(res, 'Sellers retrieved successfully', { sellers: sellersWithAddress, pagination, counts });
   } catch (error) {
     return sendError(res, error.message, {}, 500);
   }
@@ -130,9 +161,15 @@ export const getSellerDetails = async (req, res) => {
     });
 
     const zone = await ServiceableZone.findOne({ seller_id: id }).lean();
-    
+    // Opening a waiting seller checks them again, so staff never act on an old answer.
+    if (WAITING_STATUSES.includes(seller.status)) await reviewAndView(id);
+    const fresh = await User.findById(id).select('-password');
+    const ids = taxIdsOf(businessDetails);
+
     return sendSuccess(res, 'Seller details retrieved successfully', {
-      seller,
+      seller: fresh || seller,
+      review: staffReview(await reviewFor(id)),
+      taxIds: { pan: ids.pan || null, gstin: ids.gstin || null, gst_enrolment: ids.enrolment || null },
       businessDetails,
       bankDetails,
       warehouses,
@@ -144,87 +181,27 @@ export const getSellerDetails = async (req, res) => {
 };
 
 /**
- *  Approve seller
- * @route GET /api/admin/sellers/:id/approve
+ * Staff decisions on a seller account. The seller sees the note; the automatic
+ * check never overrides them (services/sellers/sellerReview.js).
+ * @route POST /v1/admin/seller/:id/approve | ask | reject | suspend  { note }
  * @access Admin
  */
-export const approveSeller = async (req, res) => {
+const decision = (action, message) => async (req, res) => {
   try {
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid seller ID', {}, 400);
-    }
-
-    const seller = await User.findById(id);
-    if (!seller) {
-      return sendError(res, 'Seller not found', {}, 404);
-    }
-    
-    seller.status = 'active';
-    await seller.save();
-    await syncZoneStatus(id, seller.status); // products show again in local results
-
-    return sendSuccess(res, 'Seller approved successfully', {});
+    if (!mongoose.Types.ObjectId.isValid(id)) return sendError(res, 'Invalid seller ID', {}, 400);
+    const note = typeof req.body?.note === 'string' ? req.body.note : (typeof req.body?.reason === 'string' ? req.body.reason : '');
+    const review = await decideSeller(id, action, { note, staffId: req.admin?._id });
+    return sendSuccess(res, message, { review: staffReview(review) });
   } catch (error) {
-    return sendError(res, error.message, {}, 500);
+    return sendError(res, error.message, {}, error.status || 500);
   }
 };
 
-/**
- *  Reject seller
- * @route GET /api/admin/sellers/:id/reject
- * @access Admin
- */
-export const rejectSeller = async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid seller ID', {}, 400);
-    }
-
-    const seller = await User.findById(id);
-    if (!seller) {
-      return sendError(res, 'Seller not found', {}, 404);
-    }
-    
-    seller.status = 'rejected';
-    await seller.save();
-    await syncZoneStatus(id, seller.status); // products leave local results
-
-    return sendSuccess(res, 'Seller rejected', {});
-  } catch (error) {
-    return sendError(res, error.message, {}, 500);
-  }
-};
-
-/**
- *  Suspend seller
- * @route GET /api/admin/sellers/:id/suspend
- * @access Admin
- */
-export const suspendSeller = async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return sendError(res, 'Invalid seller ID', {}, 400);
-    }
-
-    const seller = await User.findById(id);
-    if (!seller) {
-      return sendError(res, 'Seller not found', {}, 404);
-    }
-    
-    seller.status = 'suspended';
-    await seller.save();
-    await syncZoneStatus(id, seller.status); // products leave local results
-
-    return sendSuccess(res, 'Seller suspended', {});
-  } catch (error) {
-    return sendError(res, error.message, {}, 500);
-  }
-};
+export const approveSeller = decision('approve', 'Seller approved');
+export const askSeller = decision('ask', 'The seller sees what you need. You get them back here once they change it.');
+export const rejectSeller = decision('reject', 'Seller rejected');
+export const suspendSeller = decision('suspend', 'Seller suspended');
 
 
 /**
@@ -389,8 +366,8 @@ export const indexSellerOnboarding = async (req, res) => {
       {
         step: 5,
         name: "Verification",
-        description: "Admin reviews and verifies seller information",
-        status: "in-review",
+        description: "Checked automatically; staff look only when something is unclear",
+        status: "pending",
         profile_complete: true
       },
       {

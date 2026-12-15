@@ -3,6 +3,7 @@ import PartnerLink from '../../models/partner/partnerLink.js';
 import PartnerCode from '../../models/partner/partnerCode.js';
 import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
+import { reviewFor, sellerReviewView } from '../../services/sellers/sellerReview.js';
 import { clientFor, clients, webhookUrlFor, SCOPES } from './clients.js';
 import { ACCESS_TTL_S, CODE_TTL_MS, newToken, hash, pkceOk, seal } from './tokens.js';
 
@@ -30,14 +31,18 @@ export const sendPartnerError = (res, err) => {
 };
 
 export async function sellerInfo(sellerId) {
-    const [user, business] = await Promise.all([
+    const [user, business, review] = await Promise.all([
         User.findById(sellerId, { name: 1, status: 1 }).lean(),
         SellerBusinessDetails.findOne({ seller_id: sellerId }, { business_name: 1 }).lean(),
+        reviewFor(sellerId).catch(() => null),
     ]);
+    const view = user ? sellerReviewView(user, review) : null;
     return {
         id: String(sellerId),
         name: business?.business_name || user?.name || 'Oykloom seller',
         status: user?.status || 'pending',
+        // Until the account is approved its products wait: what is missing, in the seller's words.
+        review: view ? { state: view.state, message: view.message, reasons: (view.reasons || []).map((r) => (typeof r === 'string' ? r : r.text)).filter(Boolean) } : null,
         seller_panel_url: process.env.SELLER_PANEL_URL || null,
     };
 }
