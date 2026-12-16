@@ -34,8 +34,16 @@ export function sellerBuyerView(order, customer) {
   return { name: shortName(c.name), phone: null, address: null, pincode: c.pincode || null, shared: 'limited' };
 }
 
+/** An order the driver couldn't hand over: why and when. The driver's note and the place (the buyer's door) are for staff. */
+function sellerExtraView(extra) {
+  const failed = extra?.delivery?.undelivered;
+  if (!failed) return extra;
+  return { ...extra, delivery: { ...extra.delivery, undelivered: { reason: failed.reason, text: failed.text, at: failed.at } } };
+}
+
 /** An order as a seller may see it: the buyer block limited, the email and map position gone. */
 export function sellerOrderView(order) {
   const { customer_email: _email, orderCustomer, ...rest } = order;
+  if (rest.extra) rest.extra = sellerExtraView(rest.extra);
   return { ...rest, orderCustomer: sellerBuyerView(order, orderCustomer && typeof orderCustomer === 'object' ? orderCustomer : null) };
 }

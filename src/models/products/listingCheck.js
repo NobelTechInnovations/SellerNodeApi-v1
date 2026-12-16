@@ -13,7 +13,10 @@ const listingCheckSchema = new mongoose.Schema({
     // waiting: the AI check hasn't answered yet
     result: { type: String, enum: ['live', 'passed', 'fix', 'held', 'waiting'], required: true },
     // off: passed, but staff publish everything (Settings ▸ Review)
-    hold: { type: String, enum: ['seller', 'ai', 'staff', 'off', null], default: null },
+    // restricted: tobacco, alcohol or medicine (the fixed rule in @oykloom/events restrictedGoods.js)
+    hold: { type: String, enum: ['seller', 'ai', 'staff', 'off', 'restricted', null], default: null },
+    // Restricted kinds this listing may sell: approved by staff, or on sale before the rule. null: not looked at yet.
+    allowed: { type: [String], default: null },
     reasons: { type: [String], default: [] }, // what the seller must change
     // Better with, fine without: { code, text }, shown to the seller.
     warnings: { type: [new mongoose.Schema({ code: String, text: String }, { _id: false })], default: [] },

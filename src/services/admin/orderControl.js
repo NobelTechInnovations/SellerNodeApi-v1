@@ -52,6 +52,7 @@ export async function orderDetail(idOrNumber) {
         o.dispatched_at && { at: o.dispatched_at, label: o.delivery_type === 'standard' ? 'Shipped' : 'Packed' },
         o.tracking?.at && { at: o.tracking.at, label: `Tracking added${o.tracking.courier ? ` (${o.tracking.courier})` : ''}` },
         o.delivered_at && { at: o.delivered_at, label: 'Delivered' },
+        delivery?.undelivered && { at: delivery.undelivered.at, label: `Not delivered: ${String(delivery.undelivered.text || '').replace(/^The/, 'the')}` },
         o.return_request?.requested_at && { at: o.return_request.requested_at, label: 'Return requested' },
         o.cancellation?.at && { at: o.cancellation.at, label: `${o.status === 'rejected' ? 'Rejected' : 'Cancelled'} by ${o.cancellation.by || 'unknown'}` },
         ...charges.map((c) => ({ at: c.createdAt, label: `Charge: ${c.kind.replace(/_/g, ' ')} ₹${round2(c.total)}` })),

@@ -355,6 +355,74 @@ test('publishing by itself off: staff see it passed; switched on again, it goes 
     }
 });
 
+const later = (id, set = {}) => Product.updateOne({ product_id: id }, { status: 'in-review', updatedAt: new Date(Date.now() + 60e3 * (n += 1)), ...set });
+
+test('tobacco, alcohol and medicines wait for staff, with the AI off and without asking it', async () => {
+    const id = await makeProduct({ title: 'Royal Stag Whisky 750 ml', description: 'Blended whisky, sealed bottle, for adults.' });
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'in-review');
+    const c = await checkOf(id);
+    assert.equal(c.result, 'held');
+    assert.equal(c.hold, 'restricted');
+    assert.match(c.flags[0], /^Alcohol: .*Royal Stag.* in the title/);
+    const view = review.sellerView('in-review', c);
+    assert.equal(view.state, 'team');
+    assert.match(view.message, /tobacco, alcohol and medicines/i);
+
+    stubClaude();
+    await ai.saveAiSettings({ provider: 'anthropic', key: 'sk-ant-test-key-not-real-0000000000' });
+    const second = await makeProduct({ title: 'Gold Flake Kings cigarettes, pack of 10', description: 'Ten filter cigarettes in a sealed pack.' });
+    await review.reviewListing(second, { logger: quiet });
+    assert.equal((await checkOf(second)).hold, 'restricted');
+    assert.equal(calls.length, 0);
+});
+
+test('staff approve a held medicine: it stays on sale when its price changes, but another kind is held again', async () => {
+    const id = await makeProduct({ title: 'Triphala Churna 100 g, pack of 2', description: 'Ayurvedic powder for digestion, 100 g each.' });
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal((await checkOf(id)).hold, 'restricted');
+    await Product.updateOne({ product_id: id }, { status: 'published' });
+    await review.recordStaffDecision(id, 'published', { staffId: 's1' });
+
+    await ProductPrice.updateOne({ product_id: id }, { selling_price: 450 });
+    await later(id);
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'published', 'a price change does not take it off sale');
+
+    await ProductDescription.updateOne({ product_id: id }, { title: 'Gold Flake cigarettes 100 g, pack of 2' });
+    await later(id);
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal(await statusOf(id), 'in-review');
+    assert.match((await checkOf(id)).flags.join(), /^Tobacco/);
+});
+
+test('what was on sale before the rule stays on sale; an ordinary product turned into alcohol is held', async () => {
+    const old = await makeProduct({ title: 'Dolo 650 paracetamol tablets, strip', status: 'published' });
+    const tee = await makeProduct({ status: 'published' });
+    await review.markLiveProducts({ logger: quiet });
+    assert.equal(await review.noteRestrictedOnSale({ logger: quiet }), 1);
+    assert.equal(await review.noteRestrictedOnSale({ logger: quiet }), 0, 'once only');
+    assert.equal(await statusOf(old), 'published');
+    assert.match((await checkOf(old)).flags[0], /^Medicines: .*on sale before/, 'listed for staff to look at');
+
+    await ProductPrice.updateOne({ product_id: old }, { selling_price: 450 });
+    await later(old);
+    await review.reviewListing(old, { logger: quiet });
+    assert.equal(await statusOf(old), 'published');
+
+    await ProductDescription.updateOne({ product_id: tee }, { title: 'Smirnoff vodka 750 ml, sealed bottle' });
+    await later(tee);
+    await review.reviewListing(tee, { logger: quiet });
+    assert.equal(await statusOf(tee), 'in-review');
+});
+
+test('a shop\'s suggestion of a restricted item says so to staff', async () => {
+    const { createSharedCard } = await import('../services/shops/sharedCatalog.js');
+    const card = (title) => createSharedCard({ title, brand: 'X', pack_size: '10 pcs', mrp: 100, category_id: String(leaf._id) }, { status: 'in-review', requestedBy: seller._id });
+    assert.match((await card('Ganesh Bidi')).restricted[0], /^Tobacco/);
+    assert.deepEqual((await card('Glucose biscuits')).restricted, []);
+});
+
 test('a product changed during the check is not overwritten', async () => {
     const id = await makeProduct();
     const p = await Product.findOne({ product_id: id }).lean();

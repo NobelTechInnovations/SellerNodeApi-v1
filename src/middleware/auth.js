@@ -38,18 +38,9 @@ const auth = async (req, res, next) => {
         let decoded;
         try {
             decoded = jwt.verify(token, process.env.JWT_SECRET);
-            
-            // Log successful token verification
-            console.log('Token verified successfully:', {
-                userId: decoded.id,
-            });
-            
         } catch (jwtError) {
-            console.error('JWT Verification Error:', {
-                error: jwtError.name,
-                message: jwtError.message,
-                token: token.substring(0, 10) + '...' // Log only first 10 chars for security
-            });
+            // Never the token, not even a part of it.
+            console.warn(`[auth] sign-in refused: ${jwtError.name} (${jwtError.message})`);
 
             if (jwtError.name === 'TokenExpiredError') {
                 return res.status(401).json({ 
@@ -95,9 +86,7 @@ const auth = async (req, res, next) => {
             ]);
 
             if (!user) {
-                console.error('User not found for token:', {
-                    userId: decoded.id,
-                });
+                console.warn('[auth] sign-in refused: the account no longer exists');
                 return res.status(401).json({ 
                     success: false, 
                     message: 'User not found',

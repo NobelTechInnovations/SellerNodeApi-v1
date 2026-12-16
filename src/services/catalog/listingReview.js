@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { createLease, sleep } from '@oykloom/events';
+import { createLease, sleep, restrictedGoods, restrictedText } from '@oykloom/events';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -36,12 +36,16 @@ import { indexProductToAlgolia, removeProductFromAlgolia } from '../../utils/alg
  *      to the seller, never a reason to hold.
  *   3. Seller: a seller account that isn't approved yet holds the listing; it
  *      goes live by itself once the seller is approved (sellers/sellerReview.js).
- *   4. AI (when staff have set it up, Settings ▸ AI): a policy check for items
+ *   4. Tobacco, alcohol and medicines: a fixed rule (restrictedGoods in
+ *      @oykloom/events) holds the listing for Oykloom's team, with or without AI.
+ *      Once staff approve it, or if it was on sale before the rule, later changes
+ *      go straight back unless it turns into another restricted kind.
+ *   5. AI (when staff have set it up, Settings ▸ AI): a policy check for items
  *      that can't be sold, likely counterfeits, abuse, off-platform contact or a
  *      photo of something else. A flag holds the listing for Oykloom's team;
  *      nothing is rejected by AI alone. If the AI is down, it is tried 3 times
  *      and then the rules decide.
- *   5. Everything else goes live by itself. A new product waits out the review
+ *   6. Everything else goes live by itself. A new product waits out the review
  *      time first (Settings ▸ Review, 30 minutes, counted from when it was sent,
  *      or sent again after changes were asked for), so it never appears the
  *      instant it is sent and staff can look; a change to a product that was
@@ -150,6 +154,15 @@ export async function loadListing(product) {
         currency: business?.currency || '',
     };
 }
+
+/** Tobacco, alcohol or medicine in a loaded listing (restrictedGoods in @oykloom/events). */
+const restrictedIn = (l) => restrictedGoods({
+    title: l.title,
+    brand: l.product.brand,
+    description: `${l.description} ${l.html}`,
+    path: l.path.map((c) => c.name),
+    options: l.variationAttrs,
+});
 
 /** A fingerprint of what the review judged: a changed listing is checked again. */
 export function contentHash(l) {
@@ -348,7 +361,9 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
     const photo = broken.length || photoLater ? null : await checkMainPhoto(listing.imageDoc).catch((err) => { logger.warn(`[listing-review] ${productId}: photo not checked (${err.message})`); return null; });
     const quality = qualityPoints(listing, { photo, twin: broken.length || wasLive ? null : await findTwin(listing, photo) });
     const fix = wasLive ? broken : [...broken, ...quality.fix];
-    const base = { hash, reasons: [], warnings: quality.warnings, flags: [], hold: null, by: 'auto', note: '', staff_id: null, ai: 'off', ai_tries: 0, submitted_at: submittedAt, ready_at: null };
+    const allowed = prior?.allowed || [];
+    const restricted = restrictedIn(listing).filter((g) => !allowed.includes(g.code));
+    const base = { hash, allowed, reasons: [], warnings: quality.warnings, flags: [], hold: null, by: 'auto', note: '', staff_id: null, ai: 'off', ai_tries: 0, submitted_at: submittedAt, ready_at: null };
 
     let next = 'in-review';
     let check;
@@ -376,6 +391,8 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
         followUp = true;
     } else if (listing.seller?.status !== 'active') {
         check = { ...base, result: 'held', hold: 'seller', flags: ['The seller account isn’t approved yet.'] };
+    } else if (restricted.length) {
+        check = { ...base, result: 'held', hold: 'restricted', flags: restrictedText(restricted) };
     } else {
         const setup = await aiSetup();
         if (!setup || !setup.review) {
@@ -533,6 +550,26 @@ export async function markLiveProducts({ logger = console } = {}) {
     return live.length;
 }
 
+/**
+ * Tobacco, alcohol and medicines that were on sale before the fixed rule stay on
+ * sale: each is noted once, with a flag for staff to look at. Returns how many were found.
+ */
+export async function noteRestrictedOnSale({ logger = console } = {}) {
+    const todo = (await ListingCheck.find({ live_at: { $ne: null }, allowed: null }, { product_id: 1 }).lean()).map((c) => c.product_id);
+    let found = 0;
+    for (const id of todo) {
+        const product = await Product.findOne({ product_id: id, status: 'published', deleted_at: null, catalog: { $ne: 'shared' } }).lean();
+        if (!product) continue;
+        const goods = restrictedIn(await loadListing(product));
+        if (goods.length) found += 1;
+        await ListingCheck.updateOne({ product_id: id, allowed: null }, {
+            $set: { allowed: goods.map((g) => g.code), ...(goods.length ? { flags: restrictedText(goods).map((t) => `${t} (on sale before this was checked)`) } : {}) },
+        });
+    }
+    if (found) logger.log(`[listing-review] ${found} product(s) on sale look like tobacco, alcohol or medicine: staff see them in Products`);
+    return found;
+}
+
 /** The warnings of a product that is already live, once its photo has been looked at. */
 async function refreshWarnings(productId, photo) {
     const product = await Product.findOne({ product_id: productId, deleted_at: null, catalog: { $ne: 'shared' } }).lean();
@@ -555,7 +592,7 @@ export function startListingReview({ logger = console } = {}) {
             if (stopped || mongoose.connection.readyState !== 1) continue;
             try {
                 if (!(await lease.acquire())) continue;
-                if (!marked) { marked = true; await markLiveProducts({ logger }); }
+                if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); }
                 const n = await reviewDue({ logger });
                 if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
                 // Main photos of products listed before the photo check, a few at a time.
@@ -579,10 +616,13 @@ export async function recordStaffDecision(productId, status, { note = '', staffI
     const product = await Product.findOne({ product_id: productId }).lean();
     if (!product) return;
     const listing = await loadListing(product);
+    const prior = await ListingCheck.findOne({ product_id: productId }, { allowed: 1 }).lean();
     const result = status === 'published' ? 'live' : status === 'varification_failed' ? 'fix' : 'held';
     const cleanNote = String(note || '').trim().slice(0, 500);
     const now = new Date();
     if (result === 'live') await ListingCheck.updateOne({ product_id: productId, live_at: null }, { $set: { live_at: now } });
+    // Staff put it on sale: they allow the restricted kinds it has now.
+    const allowed = result === 'live' ? [...new Set([...(prior?.allowed || []), ...restrictedIn(listing).map((g) => g.code)])] : null;
     await ListingCheck.updateOne(
         { product_id: productId },
         {
@@ -590,6 +630,7 @@ export async function recordStaffDecision(productId, status, { note = '', staffI
             $set: {
                 ready_at: null,
                 result,
+                ...(allowed ? { allowed, flags: [] } : {}),
                 hold: result === 'held' ? 'staff' : null,
                 reasons: result === 'fix' && cleanNote ? [cleanNote] : [],
                 by: 'staff',
@@ -634,6 +675,7 @@ export function sellerView(status, check) {
     if (status === 'in-review') {
         if (check?.hold === 'seller') return view('seller', 'Goes live once your seller account is approved.');
         if (check?.hold === 'off') return view('team', 'Every check passed. Oykloom’s team puts it live after a look.');
+        if (check?.hold === 'restricted') return view('team', 'Oykloom’s team looks at tobacco, alcohol and medicines before they go on sale. You don’t need to do anything.');
         if (check?.hold) return view('team', 'Oykloom’s team is taking a closer look at this listing.');
         if (check?.result === 'passed' && check.ready_at) {
             return view('scheduled', `Checked and in order. It goes live by itself ${whenLive(check.ready_at)}.`, { live_at: check.ready_at });

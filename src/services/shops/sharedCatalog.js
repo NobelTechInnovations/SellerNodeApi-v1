@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import { restrictedGoods, restrictedText } from '@oykloom/events';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -212,7 +213,7 @@ export async function sharedCards({ q = '', barcode = null, status = 'published'
         ids ? Promise.resolve(null) : Product.countDocuments(filter),
     ]);
     const pids = products.map((p) => p.product_id);
-    const [titles, prices, images, counts, mine] = await Promise.all([
+    const [titles, prices, images, counts, mine, cats] = await Promise.all([
         ProductDescription.find({ product_id: { $in: pids } }, { product_id: 1, title: 1 }).lean(),
         ProductPrice.find({ product_id: { $in: pids } }, { product_id: 1, mrp: 1 }).lean(),
         ProductImage.find({ product_id: { $in: pids } }, { product_id: 1, thumbnail_image: 1 }).lean(),
@@ -221,7 +222,9 @@ export async function sharedCards({ q = '', barcode = null, status = 'published'
             { $group: { _id: '$product_id', shops: { $sum: 1 }, in_stock: { $sum: { $cond: [{ $and: ['$active', { $gt: ['$stock', 0] }] }, 1, 0] } } } },
         ]),
         sellerId ? ShopOffer.find({ seller_id: sellerId, product_id: { $in: pids } }).lean() : [],
+        sellerId ? [] : Category.find({ _id: { $in: products.map((p) => p.category_id).filter(Boolean) } }, { name: 1 }).lean(),
     ]);
+    const categoryName = new Map(cats.map((x) => [String(x._id), x.name]));
     const by = (rows) => new Map(rows.map((r) => [r.product_id ?? r._id, r]));
     const t = by(titles); const pr = by(prices); const im = by(images); const c = by(counts); const my = by(mine);
     const cards = products.map((p) => ({
@@ -238,6 +241,8 @@ export async function sharedCards({ q = '', barcode = null, status = 'published'
         suggested_by_shop: Boolean(p.requested_by),
         shops: c.get(p.product_id)?.shops || 0,
         in_stock_shops: c.get(p.product_id)?.in_stock || 0,
+        // For staff, before they publish a suggestion: tobacco, alcohol or medicine.
+        restricted: sellerId ? undefined : restrictedText(restrictedGoods({ title: t.get(p.product_id)?.title, brand: p.brand, path: [categoryName.get(String(p.category_id))] })),
         my_offer: sellerId ? offerView(my.get(p.product_id)) : undefined,
     }));
     if (ids) return cards;

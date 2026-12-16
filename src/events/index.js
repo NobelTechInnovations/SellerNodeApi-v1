@@ -6,6 +6,7 @@ import { recordImpressions, recordClick, startAdsQualityJob } from '../services/
 import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
 import { storeReview, storeReviewHold } from './reviewEvents.js';
+import { storeRefund } from './refundEvents.js';
 
 let catalogPublisher = null;
 
@@ -27,8 +28,10 @@ export function startEvents() {
             [EVENTS.DELIVERY_ASSIGNED]: applyDeliveryEvent,
             [EVENTS.DELIVERY_PICKED_UP]: applyDeliveryEvent,
             [EVENTS.DELIVERY_DELIVERED]: applyDeliveryEvent,
+            [EVENTS.DELIVERY_FAILED]: applyDeliveryEvent,
             [EVENTS.ORDER_BUYER_CANCELLED]: applyBuyerCancel,
             [EVENTS.RETURN_REQUESTED]: applyReturnRequest,
+            [EVENTS.REFUND_UPDATED]: storeRefund,
         },
     });
 

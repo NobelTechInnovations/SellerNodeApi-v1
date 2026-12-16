@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { EVENTS, DELIVERY_TYPES, canTransition, getPolicy } from '@oykloom/events';
+import { EVENTS, DELIVERY_TYPES, UNDELIVERED_REASONS, canTransition, getPolicy } from '@oykloom/events';
 import { bus, EJSON } from './bus.js';
 import Order from '../models/orders/order.js';
 import OrderProduct from '../models/orders/orderProduct.js';
@@ -405,6 +405,21 @@ export async function applyDeliveryEvent(event) {
             await moveOrder(d.order_number, 'delivered', { 'extra.delivery.delivered_at': event.occurredAt, delivered_at: event.occurredAt ? new Date(event.occurredAt) : new Date() });
             await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'delivered' } });
             break;
+        case EVENTS.DELIVERY_FAILED: {
+            // Refused, nobody there or no such address: the driver brings it back, so it is on sale again.
+            const { order } = await moveOrder(d.order_number, 'rto_return', {
+                'extra.delivery.undelivered': {
+                    reason: d.reason,
+                    text: UNDELIVERED_REASONS[d.reason] || d.reason || null,
+                    note: d.note || null, // the driver's own words: staff only
+                    location: d.location || null,
+                    at: new Date(d.at || event.occurredAt || Date.now()),
+                },
+            });
+            if (order?.status === 'rto_return') await releaseStock(order); // once, also when an earlier try stopped here
+            await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'rto_return' } });
+            break;
+        }
         default:
             break;
     }
