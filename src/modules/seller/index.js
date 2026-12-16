@@ -17,6 +17,8 @@ import feeRoutes from './routes/feeRoutes.js';
 import partnerRoutes from './routes/partnerRoutes.js';
 import mediaRoutes from './routes/mediaRoutes.js';
 import shopRoutes from './routes/shopRoutes.js';
+import reviewRoutes from './routes/reviewRoutes.js';
+import complaintRoutes from './routes/complaintRoutes.js';
 
 const router = express.Router();
 
@@ -38,5 +40,7 @@ router.use('/fees', feeRoutes);
 router.use('/partner', partnerRoutes); // connect partner apps (Oyklane)
 router.use('/shop', shopRoutes); // small shops: shared generic items, quantities, open/closed
 router.use('/media', mediaRoutes); // photo and document uploads (the server stores them; no keys in the browser)
+router.use('/complaints', complaintRoutes); // buyer complaints about the seller's orders: the only seller–buyer chat
+router.use('/reviews', reviewRoutes); // reviews of the seller's deliveries; review and reconsider requests (Oykloom emails the buyer)
 
 export default router;

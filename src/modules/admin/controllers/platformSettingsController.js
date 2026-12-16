@@ -1,10 +1,10 @@
 import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
-    businessSettingsView, saveBusinessSettings,
+    businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings,
 } from '../../../services/settings/platformSettings.js';
 import { reviewSettingsView, saveReviewSettings } from '../../../services/settings/reviewSettings.js';
 
-// Settings ▸ Fees, Settings ▸ Keys and Settings ▸ Business in the admin panel.
+// Settings ▸ Fees, Settings ▸ Keys, Settings ▸ Business and Settings ▸ App in the admin panel.
 
 const fail = (res, err, what) => {
     if (err instanceof SettingsError) return res.status(err.status).json({ success: false, message: err.message, errors: err.errors || undefined });
@@ -36,6 +36,12 @@ export const getBusiness = async (req, res) => {
 };
 export const putBusiness = async (req, res) => {
     try { return res.json({ success: true, message: 'Business details saved. The shop shows them within a minute.', data: await saveBusinessSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putBusiness'); }
+};
+export const getApp = async (req, res) => {
+    try { return res.json({ success: true, data: await appSettingsView() }); } catch (err) { return fail(res, err, 'getApp'); }
+};
+export const putApp = async (req, res) => {
+    try { return res.json({ success: true, message: 'App settings saved. Phones show them the next time the home refreshes (within a few minutes).', data: await saveAppSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putApp'); }
 };
 export const getReview = async (req, res) => {
     try { return res.json({ success: true, data: await reviewSettingsView() }); } catch (err) { return fail(res, err, 'getReview'); }

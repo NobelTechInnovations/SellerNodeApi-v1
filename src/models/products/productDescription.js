@@ -27,6 +27,18 @@ const productDescriptionSchema = new mongoose.Schema({
         type: String,
         default: ''
     },
+    // The Product story: rich content (text, photos, layouts) from the seller
+    // panel's story editor, saved only after services/catalog/productStory.js
+    // has sanitised it. Only the seller panel writes it: the partner API
+    // (Oyklane and other channels) never does, so imported products start empty.
+    story_html: {
+        type: String,
+        default: ''
+    },
+    story_updated_at: {
+        type: Date,
+        default: null
+    },
     meta_details: {
         type: [String],
         default: []

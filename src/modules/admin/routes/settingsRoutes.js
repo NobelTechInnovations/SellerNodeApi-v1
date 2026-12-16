@@ -1,7 +1,7 @@
 import express from 'express';
 import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
 import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
-import { getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getReview, putReview } from '../controllers/platformSettingsController.js';
+import { getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview } from '../controllers/platformSettingsController.js';
 
 // Settings ▸ AI. Every staff role can see it; only owners and admins change or test it.
 const router = express.Router();
@@ -16,6 +16,10 @@ router.put('/fees', adminAuth, requireAdminRole('super_admin', 'admin'), putFees
 // Settings ▸ Business (legal name, address, GSTIN, customer care, grievance officer): shown on the shop's policy pages.
 router.get('/business', adminAuth, getBusiness);
 router.put('/business', adminAuth, requireAdminRole('super_admin', 'admin'), putBusiness);
+
+// Settings ▸ App (the buyer app's home: service tabs, category tabs, header colours and pictures).
+router.get('/app', adminAuth, getApp);
+router.put('/app', adminAuth, requireAdminRole('super_admin', 'admin'), putApp);
 
 // Settings ▸ Review (approve sellers and publish products automatically, review time).
 router.get('/review', adminAuth, getReview);

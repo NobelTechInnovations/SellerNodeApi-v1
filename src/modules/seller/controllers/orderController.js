@@ -2,6 +2,7 @@ import Order from '../../../models/orders/order.js';
 import OrderProduct from '../../../models/orders/orderProduct.js';
 import { changeOrderStatus } from '../../../events/orderEvents.js';
 import SellerCharge from '../../../models/earn/sellerCharge.js';
+import { sellerOrderView } from '../../../services/orders/buyerDetails.js';
 
 export const getOrdersBySellerId = async (req, res) => {
   try {
@@ -11,9 +12,9 @@ export const getOrdersBySellerId = async (req, res) => {
     // seller (see orderService.placeOrder), so this is a direct, secure
     // filter rather than the previous Order.find({}) which returned every
     // seller's orders to any logged-in seller.
-    // .populate('orderCustomer') so the seller can see the real delivery
-    // address/phone for this order (previously never fetched at all, so
-    // the seller panel always showed blank delivery details).
+    // .populate('orderCustomer') for the buyer block, which sellerOrderView
+    // limits: address and phone only while the seller ships a standard order
+    // or arranges a return pickup; never the email (services/orders/buyerDetails.js).
     //
     // ?delivery_type=same_day|standard narrows the list (orders from before
     // delivery types existed have none and count as same_day).
@@ -59,7 +60,8 @@ export const getOrdersBySellerId = async (req, res) => {
       delivered: [],
     };
 
-    orders.forEach(order => {
+    orders.forEach(raw => {
+      const order = sellerOrderView(raw);
       order.items = itemsByOrderId[order._id.toString()] || [];
       order.charges = chargesByOrderId[order._id.toString()] || [];
       order.delivery_type = order.delivery_type || 'same_day';

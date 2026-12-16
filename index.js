@@ -20,6 +20,7 @@ import sellerModule from './src/modules/seller/index.js'; // /v1/seller → sell
 import partnerModule from './src/modules/partner/index.js'; // /v1/partner → partner apps (Oyklane)
 import { startPartnerWebhooks } from './src/modules/partner/webhooks.js';
 import { startListingReview } from './src/services/catalog/listingReview.js';
+import { startLetterSizes } from './src/services/catalog/letterSizes.js';
 import { startSellerReview } from './src/services/sellers/sellerReview.js';
 import { startSettings } from './src/services/settings/platformSettings.js';
 
@@ -35,6 +36,8 @@ const upload = multer({
 
 // A partner batch carries up to 50 products (descriptions included): a larger body than other calls.
 app.use('/v1/partner/seller/products/batch', express.json({ limit: '4mb' }));
+// A Product story (rich content, up to 60,000 characters of HTML in any script) is larger than other forms.
+app.use(/^\/v1\/seller\/product\/[^/]+\/story(\/preview)?$/, express.json({ limit: '400kb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -55,6 +58,7 @@ startSlaScheduler(); // same-day orders not shipped within 24 hours are cancelle
 startPartnerWebhooks(); // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
 startSellerReview(); // new sellers are checked and approved automatically (SELLER_REVIEW=off to stop)
 startListingReview(); // listings in review are checked automatically (LISTING_REVIEW=off to stop)
+startLetterSizes(); // 3XL and 4XL on size tags that have XL (CATALOG_LETTER_SIZES=off to stop)
 
 app.use('/v1/admin', adminModule);
 app.use('/v1/seller', sellerModule);

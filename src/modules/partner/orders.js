@@ -5,6 +5,7 @@ import OrderCustomer from '../../models/customers/customer.js';
 import PartnerLink from '../../models/partner/partnerLink.js';
 import PartnerListing from '../../models/partner/partnerListing.js';
 import PartnerOrder from '../../models/partner/partnerOrder.js';
+import { shortName } from '../../services/orders/buyerDetails.js';
 
 /*
  * Orders a partner sees: only orders since the seller linked the app that hold
@@ -111,7 +112,7 @@ export function orderJson(o, po, mine, customer) {
             total: m.line.total || 0,
         })),
         totals: { subtotal: o.sub_total_amount || 0, shipping: o.shipping || 0, total: o.final_amount || o.total_amount || 0 },
-        ship_to: customer ? { name: customer.name || '', city: '', state: '', postcode: customer.pincode || '', country: 'IN' } : null,
+        ship_to: customer ? { name: shortName(customer.name), city: '', state: '', postcode: customer.pincode || '', country: 'IN' } : null, // first name + initial (services/orders/buyerDetails.js)
         tracking: o.tracking?.tracking_id ? { courier: o.tracking.courier || '', tracking_id: o.tracking.tracking_id } : null,
         dispatch_by: o.dispatch_by || null,
         fees: o.fees ? o.fees.fees ?? null : null,

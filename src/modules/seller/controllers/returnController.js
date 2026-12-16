@@ -7,6 +7,7 @@ import ProductDescription from '../../../models/products/productDescription.js';
 import ProductImage from '../../../models/products/productImage.js';
 import ProductSellerSKU from '../../../models/products/productSellerSku.js';
 import Category from '../../../models/products/category.js';
+import { shortName } from '../../../services/orders/buyerDetails.js';
 
 /*
  * Returns for the seller panel's "Return Ratio" page.
@@ -99,7 +100,7 @@ async function productInfo(productIds) {
 
 const customerNames = async (orders) => {
   const ids = orders.map((o) => o.orderCustomer).filter(Boolean);
-  const customers = ids.length ? await OrderCustomer.find({ _id: { $in: ids } }, { name: 1, phone: 1, pincode: 1 }).lean() : [];
+  const customers = ids.length ? await OrderCustomer.find({ _id: { $in: ids } }, { name: 1, pincode: 1 }).lean() : [];
   return new Map(customers.map((c) => [String(c._id), c]));
 };
 
@@ -191,7 +192,7 @@ export const getReturnStatistics = async (req, res) => {
           status: order.status,
           statusLabel: RTO.includes(order.status) ? 'Returned by courier (RTO)' : statusLabel(order.status),
           kind: RTO.includes(order.status) ? 'rto' : 'customer',
-          customer: customer?.name || null,
+          customer: customer ? shortName(customer.name) : null,
           pincode: customer?.pincode || null,
           productId: line.productId,
           productName: info.get(line.productId)?.name || line.product_instance?.name || line.productId,
@@ -253,7 +254,7 @@ export const getProductReturnDetails = async (req, res) => {
         placedAt: order.createdAt,
         status: order.status,
         statusLabel: statusLabel(order.status),
-        customer: customer?.name || null,
+        customer: customer ? shortName(customer.name) : null,
         pincode: customer?.pincode || null,
         qty: line.qty || 1,
         amount: line.total || (line.base_price || 0) * (line.qty || 1),

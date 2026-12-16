@@ -39,3 +39,14 @@ export async function storeComplaint(event) {
         { upsert: true },
     );
 }
+
+// complaint.message (buyer-service): the buyer replied in the chat. Idempotent by message id.
+export async function storeComplaintMessage(event) {
+    const d = event.data || {};
+    if (!d.reference || !d.message_id || !d.text) return;
+    const at = new Date(d.at || event.occurredAt || Date.now());
+    await Complaint.updateOne(
+        { reference: String(d.reference), 'notes.event_id': { $ne: String(d.message_id) } },
+        { $push: { notes: { from: 'buyer', text: clip(d.text, 4000), internal: false, at, event_id: String(d.message_id) } } },
+    );
+}

@@ -12,6 +12,7 @@
     "demo:seed": "node scripts/seedDemoCities.js",
     "showcase:seed": "node scripts/seedShowcaseProduct.js",
     "admin:owner": "node scripts/makeSuperAdmin.js",
+    "catalog:letter-sizes": "node scripts/addLetterSizes.js",
     "catalog:taxonomy": "node scripts/seedTaxonomy.js"
   },
   "keywords": [],
@@ -35,6 +36,7 @@
     "mongoose": "^8.14.0",
     "multer": "^1.4.5-lts.2",
     "nodemailer": "^6.10.1",
+    "sanitize-html": "^2.18.2",
     "slugify": "^1.6.6"
   },
   "optionalDependencies": {

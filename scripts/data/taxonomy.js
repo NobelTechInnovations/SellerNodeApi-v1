@@ -4,7 +4,7 @@
  * site turns them into filters. "Name*" = required for products in that category.
  */
 
-const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free Size'];
+const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', 'Free Size'];
 const KID_SIZES = ['0–6 M', '6–12 M', '1–2 Y', '2–3 Y', '3–4 Y', '4–5 Y', '5–6 Y', '6–8 Y', '8–10 Y', '10–12 Y', '12–14 Y'];
 
 export const ATTRIBUTES = {

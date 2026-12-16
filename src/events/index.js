@@ -4,7 +4,8 @@ import { startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
 import { storeBuyerAccount } from './customerEvents.js';
-import { storeComplaint } from './complaintEvents.js';
+import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
+import { storeReview, storeReviewHold } from './reviewEvents.js';
 
 let catalogPublisher = null;
 
@@ -59,7 +60,17 @@ export function startEvents() {
     bus.subscribe({
         group: 'support',
         topics: [TOPICS.SUPPORT],
-        handlers: { [EVENTS.COMPLAINT_FILED]: storeComplaint },
+        handlers: { [EVENTS.COMPLAINT_FILED]: storeComplaint, [EVENTS.COMPLAINT_MESSAGE]: storeComplaintMessage },
+    });
+
+    // Product reviews → Admin ▸ Reviews and the seller's Reviews page.
+    bus.subscribe({
+        group: 'reviews',
+        topics: [TOPICS.REVIEWS],
+        handlers: {
+            [EVENTS.REVIEW_SAVED]: storeReview,
+            [EVENTS.REVIEW_HOLD_CHANGED]: storeReviewHold,
+        },
     });
 }
 

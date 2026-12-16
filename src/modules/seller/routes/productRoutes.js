@@ -4,6 +4,7 @@ import { validate } from '../../../middleware/validate.js';
 import auth from '../../../middleware/auth.js';
 import * as productController from '../controllers/productController.js';
 import * as aiController from '../controllers/aiController.js';
+import * as storyController from '../controllers/storyController.js';
 import { createCategory, updateCategory, getCategory, deleteCategory } from '../../../validators/products/category.js';
 import * as categoryController from '../../admin/controllers/categoryController.js';
 import multer from 'multer';
@@ -31,6 +32,10 @@ router.get('/inventory', auth, productController.getInventory);
 router.get('/ai', auth, aiController.aiStatus);
 router.post('/ai/write', auth, aiController.aiWrite);
 router.post('/ai/category', auth, aiController.aiCategory);
+// The Product story (rich content): read, preview (cleaned, not saved), save.
+router.get('/:product_id/story', auth, storyController.getStory);
+router.post('/:product_id/story/preview', auth, storyController.previewStory);
+router.put('/:product_id/story', auth, storyController.saveStory);
 // Get single product
 router.get('/:product_id', auth, productController.getProduct);
 router.get('/:product_id/details', auth, productController.getProductDetails);

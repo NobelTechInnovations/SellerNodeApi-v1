@@ -9,6 +9,7 @@ import ProductMeta from '../../../models/products/productMeta.js';
 import ProductSellerSKU from '../../../models/products/productSellerSku.js';
 import UserEvent from '../../../models/events/userEvent.js';
 import '../../../models/customers/customer.js'; // registers OrderCustomer for populate()
+import { shortName } from '../../../services/orders/buyerDetails.js'; // exports carry no buyer contact details
 
 // Open = accepted or waiting, not yet with the buyer (same-day: includes waiting for and meeting a driver).
 const OPEN_STATUSES = ['pending', 'payment_received', 'confirmed', 'processing', 'ready_to_ship', 'ready_to_pickup', 'driver_accepted'];
@@ -507,7 +508,7 @@ export const getSalesReport = async (req, res) => {
         status: statusLabel(r.order.status),
         delivery: deliveryLabel(r.order),
         payment: paymentLabel(r.order),
-        customer: r.order.orderCustomer?.name || r.order.customer_email || '',
+        customer: shortName(r.order.orderCustomer?.name),
         pincode: r.order.orderCustomer?.pincode || '',
         product: r.title,
         sku: r.sku,
@@ -593,7 +594,7 @@ export const getReturnsReport = async (req, res) => {
         r.order.order_number,
         day(r.order.createdAt),
         statusLabel(r.order.status),
-        r.order.orderCustomer?.name || r.order.customer_email || '',
+        shortName(r.order.orderCustomer?.name),
         r.title,
         r.sku,
         r.qty,

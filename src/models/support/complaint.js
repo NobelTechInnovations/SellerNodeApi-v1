@@ -28,8 +28,8 @@ const complaintSchema = new Schema({
     resolution: String,
     outcome: { type: String, enum: ['upheld', 'rejected', null], default: null }, // set when decided
     assigned_to: { id: String, name: String },
-    // { from: 'buyer'|'staff', text, internal, by_name, at }
-    notes: [{ _id: false, from: String, text: String, internal: Boolean, by: String, by_name: String, at: Date }],
+    // { from: 'buyer'|'staff'|'seller', text, internal, by, by_name, at, event_id (buyer replies) }
+    notes: [{ _id: false, from: String, text: String, internal: Boolean, by: String, by_name: String, at: Date, event_id: String }],
 }, { timestamps: true, collection: 'complaints' });
 
 complaintSchema.index({ status: 1, resolve_due: 1 });

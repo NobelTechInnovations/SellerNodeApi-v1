@@ -18,6 +18,9 @@ import {
     validateBusinessInput,
     businessDetails,
     businessMissing,
+    APP_DEFAULTS,
+    mergeAppSettings,
+    validateAppSettings,
 } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
@@ -26,7 +29,7 @@ import Category from '../../models/products/category.js';
 import { sendEmail } from '../messaging/email.js';
 
 /*
- * Settings ▸ Fees, Settings ▸ Keys and Settings ▸ Business in the admin panel.
+ * Settings ▸ Fees, Settings ▸ Keys, Settings ▸ Business and Settings ▸ App in the admin panel.
  *
  * seller-service is where staff save them: collection platform_settings in the
  * seller DB, { _id: 'fees', values }, { _id: 'integrations', sealed } and
@@ -123,6 +126,54 @@ export async function saveBusinessSettings(input = {}, staffId = null) {
     await collection().updateOne({ _id: 'business' }, { $set: { updated_by: staffId ? String(staffId) : null } });
     await publish('business', { values }, version);
     return businessSettingsView();
+}
+
+// ─────────────────────────────── buyer app home (Settings ▸ App)
+
+/**
+ * Categories staff can pick for the app's tabs and colours: each department
+ * and the two levels under it, with the path shown in the picker
+ * ("Grocery › Dairy, Bread & Eggs").
+ */
+async function categoryChoices() {
+    const rows = await Category.find({ status: { $ne: 'inactive' } }, { name: 1, parent: 1 }).lean();
+    const byId = new Map(rows.map((c) => [String(c._id), c]));
+    const pathOf = (c) => {
+        const names = [];
+        for (let cur = c, guard = 0; cur && guard < 5; guard++) {
+            names.unshift(cur.name);
+            cur = cur.parent ? byId.get(String(cur.parent)) : null;
+        }
+        return names;
+    };
+    return rows
+        .map((c) => ({ _id: String(c._id), name: c.name, path: pathOf(c) }))
+        .filter((c) => c.name && c.path.length <= 3)
+        .map((c) => ({ _id: c._id, name: c.name, depth: c.path.length - 1, path: c.path.join(' › ') }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function appSettingsView() {
+    const doc = await collection().findOne({ _id: 'app' });
+    return {
+        values: mergeAppSettings(doc?.values || {}),
+        defaults: APP_DEFAULTS,
+        categories: await categoryChoices(),
+        updated_at: doc?.updated_at || null,
+        updated_by: doc?.updated_by || null,
+    };
+}
+
+/** Saves the whole App section (the admin page sends all of it). */
+export async function saveAppSettings(input = {}, staffId = null) {
+    const categories = await categoryChoices();
+    const { values, errors } = validateAppSettings(input, { categoryIds: new Set(categories.map((c) => c._id)) });
+    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    const version = Date.now();
+    await syncer().save('app', values, version);
+    await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
+    await publish('app', { values }, version);
+    return appSettingsView();
 }
 
 // ─────────────────────────────── keys (integrations)
