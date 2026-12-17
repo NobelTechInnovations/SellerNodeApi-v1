@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { EVENTS, DELIVERY_TYPES, UNDELIVERED_REASONS, canTransition, getPolicy } from '@oykloom/events';
+import { EVENTS, DELIVERY_TYPES, UNDELIVERED_REASONS, canTransition, getPolicy, isCafeOrder } from '@oykloom/events';
 import { bus, EJSON } from './bus.js';
 import Order from '../models/orders/order.js';
 import OrderProduct from '../models/orders/orderProduct.js';
@@ -378,6 +378,7 @@ export async function requestDelivery(order, { forceLocal = false } = {}) {
 
 export async function applyDeliveryEvent(event) {
     const d = event.data;
+    if (isCafeOrder(d?.order_number)) return; // a café order: cafe-service follows its driver
     switch (event.type) {
         case EVENTS.DELIVERY_JOB_CREATED:
             await moveOrder(d.order_number, 'ready_to_pickup', {
