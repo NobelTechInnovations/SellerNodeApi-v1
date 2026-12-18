@@ -1,7 +1,8 @@
 import express from 'express';
+import multer from 'multer';
 import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
 import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
-import { getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview } from '../controllers/platformSettingsController.js';
+import { getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview, putPromos, postPromoImage } from '../controllers/platformSettingsController.js';
 
 // Settings ▸ AI. Every staff role can see it; only owners and admins change or test it.
 const router = express.Router();
@@ -20,6 +21,12 @@ router.put('/business', adminAuth, requireAdminRole('super_admin', 'admin'), put
 // Settings ▸ App (the buyer app's home: service tabs, category tabs, header colours and pictures).
 router.get('/app', adminAuth, getApp);
 router.put('/app', adminAuth, requireAdminRole('super_admin', 'admin'), putApp);
+
+// Settings ▸ Promo cards (bank and partner cards that slide in the buyer app): the super admin only.
+// They are read with the App section (GET /app, values.promos).
+const promoImage = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } }).single('file');
+router.put('/promos', adminAuth, requireAdminRole('super_admin'), putPromos);
+router.post('/promos/image', adminAuth, requireAdminRole('super_admin'), (req, res, next) => promoImage(req, res, (err) => (err ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The picture is too large (2 MB at most).' : 'Send one picture.' }) : next())), postPromoImage);
 
 // Settings ▸ Review (approve sellers and publish products automatically, review time).
 router.get('/review', adminAuth, getReview);

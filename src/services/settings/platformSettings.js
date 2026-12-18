@@ -20,6 +20,8 @@ import {
     businessMissing,
     APP_DEFAULTS,
     mergeAppSettings,
+    PROMO_PLACES,
+    PROMOS_PER_PLACE,
     validateAppSettings,
 } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
@@ -159,21 +161,34 @@ export async function appSettingsView() {
         values: mergeAppSettings(doc?.values || {}),
         defaults: APP_DEFAULTS,
         categories: await categoryChoices(),
+        promo_places: PROMO_PLACES,
+        promos_per_place: PROMOS_PER_PLACE,
         updated_at: doc?.updated_at || null,
         updated_by: doc?.updated_by || null,
     };
 }
 
-/** Saves the whole App section (the admin page sends all of it). */
-export async function saveAppSettings(input = {}, staffId = null) {
+/**
+ * Saves the whole App section (the admin page sends all of it). Promo cards are the super
+ * admin's: unless `promos` is given here (savePromoCards), the stored ones are kept.
+ */
+export async function saveAppSettings(input = {}, staffId = null, { promos } = {}) {
     const categories = await categoryChoices();
-    const { values, errors } = validateAppSettings(input, { categoryIds: new Set(categories.map((c) => c._id)) });
+    const stored = (await collection().findOne({ _id: 'app' }))?.values || {};
+    const body = { ...(input && typeof input === 'object' ? input : {}), promos: promos ?? stored.promos ?? [] };
+    const { values, errors } = validateAppSettings(body, { categoryIds: new Set(categories.map((c) => c._id)) });
     if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
     const version = Date.now();
     await syncer().save('app', values, version);
     await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
     await publish('app', { values }, version);
     return appSettingsView();
+}
+
+/** Settings ▸ Promo cards (super admin): replaces the cards, keeps the rest of the App section as stored. */
+export async function savePromoCards(cards = [], staffId = null) {
+    const stored = mergeAppSettings((await collection().findOne({ _id: 'app' }))?.values || {});
+    return saveAppSettings(stored, staffId, { promos: Array.isArray(cards) ? cards : [] });
 }
 
 // ─────────────────────────────── keys (integrations)
