@@ -20,7 +20,6 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
-process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 process.env.PARTNER_WEBHOOKS = 'off';
 // New products go live at once here; the test of the review time sets it itself.
 process.env.LISTING_REVIEW_MINUTES = '0';

@@ -18,7 +18,6 @@ import ListingCheck from '../../models/products/listingCheck.js';
 import { aiSetup, completeJson } from '../ai/ai.js';
 import { reviewSettings } from '../settings/reviewSettings.js';
 import { checkMainPhoto, checkPhotosDue, photoForAi, photoIsQuick } from './mainImage.js';
-import { indexProductToAlgolia, removeProductFromAlgolia } from '../../utils/algoliaService.js';
 
 /*
  * Automatic listing review. A product that goes "in-review" (a seller's save or
@@ -336,12 +335,6 @@ async function aiVerdict(l, setup, logger) {
     }
 }
 
-function syncSearch(product) {
-    if (!process.env.ALGOLIA_APP_ID || !process.env.ALGOLIA_API_KEY) return;
-    const job = product.status === 'published' ? indexProductToAlgolia(product) : removeProductFromAlgolia(product.product_id);
-    Promise.resolve(job).catch((err) => console.warn(`[search-index] ${product.product_id}: ${err.message}`));
-}
-
 async function runReview(productId, { ai: aiMode = 'inline', logger = console } = {}) {
     const product = await Product.findOne({ product_id: productId, deleted_at: null, catalog: { $ne: 'shared' } }).lean();
     if (!product || product.status !== 'in-review') return null;
@@ -432,7 +425,6 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
         );
         if (!res.modifiedCount) return { status: 'in-review', stale: true };
         contentAt = now;
-        syncSearch({ ...product, status: next, updatedAt: now });
     } else if (!(await Product.exists({ _id: product._id, status: 'in-review', updatedAt: product.updatedAt }))) {
         return { status: 'in-review', stale: true };
     }

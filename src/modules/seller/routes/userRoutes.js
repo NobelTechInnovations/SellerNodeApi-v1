@@ -20,6 +20,10 @@ router.post('/register', auth, registerValidator.userRegister, validate, userCon
 router.post('/login', registerValidator.userLogin, validate, userController.login);
 router.post('/request-otp', registerValidator.otpGenrate, validate, userController.otpGenrate);
 router.post('/verify-otp', registerValidator.verifyOtp, validate, userController.verifyOtp);
+router.get('/google/config', userController.googleConfig);
+router.post('/google/start', userController.googleStart);
+router.get('/google/callback', userController.googleCallback);
+router.post('/google/finish', userController.googleFinish);
 router.post('/add-warehouse', auth, registerValidator.sellerWarehouse, validate, userController.sellerWarehouse);
 router.post('/add-bank-details', auth, userController.sellerBankDetails);
 router.post('/business-data', 

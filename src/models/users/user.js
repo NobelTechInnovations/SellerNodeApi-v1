@@ -27,6 +27,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // "Continue with Google": the Google account linked to this seller (linked after the phone's code).
+    google: {
+      sub: { type: String },
+      email: { type: String },
+      linkedAt: { type: Date },
+    },
     password: {
       type: String,
       // required: true,
@@ -75,4 +81,5 @@ userSchema.methods.comparePassword = function (inputPassword) {
   return bcrypt.compare(inputPassword, this.password);
 };
 
+userSchema.index({ 'google.sub': 1 }, { unique: true, sparse: true });
 export default mongoose.model('User', userSchema);

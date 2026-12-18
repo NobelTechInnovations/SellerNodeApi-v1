@@ -19,7 +19,6 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
-process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 // Photos for "Fill with AI" live on local disk here, whatever .env says.
 process.env.MEDIA_STORAGE = 'local';
 process.env.MEDIA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oykloom-media-'));

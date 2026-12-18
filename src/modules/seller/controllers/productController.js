@@ -43,7 +43,6 @@ import ProductCombination from '../../../models/products/productCombination.js';
 import ProductPrice from '../../../models/products/productPrice.js';
 import SellerCategory from '../../../models/products/sellerCategory.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
-import { indexProductToAlgolia, removeProductFromAlgolia } from '../../../utils/algoliaService.js';
 import { reviewAfterSave, sellerView, checksFor, whenLive } from '../../../services/catalog/listingReview.js';
 import ListingCheck from '../../../models/products/listingCheck.js';
 
@@ -67,15 +66,6 @@ const toNumber = (v) => {
 };
 const dec = (v) => mongoose.Types.Decimal128.fromString(String(v));
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-// Algolia is a search mirror: a missing key or an outage must never fail a seller's save.
-function syncSearchIndex(product) {
-    if (!product || !process.env.ALGOLIA_APP_ID || !process.env.ALGOLIA_API_KEY) return;
-    const job = product.status === 'published'
-        ? indexProductToAlgolia(product)
-        : removeProductFromAlgolia(product.product_id);
-    Promise.resolve(job).catch((err) => console.warn(`[search-index] ${product.product_id}: ${err.message}`));
-}
 
 /** The seller's own, not-deleted product, or null after answering 404. */
 async function ownProduct(req, res, productId = req.params.product_id) {
@@ -650,8 +640,6 @@ export const updateProduct = async (req, res) => {
         if (own.product.status !== 'draft') own.product.status = statusAfterContentEdit(own.product.status);
         await own.product.save({ session });
         await session.commitTransaction();
-
-        syncSearchIndex(own.product);
         const after = await reviewed(own.product);
         return sendSuccess(res, own.product.status === 'draft' ? 'Product updated' : savedMessage(after.status, after.check), {
             product: { product_id: productId, status: after.status, review: after.review },
@@ -807,7 +795,6 @@ export const updateProductDetails = async (req, res) => {
         );
 
         await session.commitTransaction();
-        syncSearchIndex(product);
         const after = await reviewed(product);
 
         return sendSuccess(res, savedMessage(after.status, after.check), {
@@ -886,7 +873,6 @@ export const updateInventory = async (req, res) => {
         }
         await Product.updateOne({ _id: own.product._id }, { updatedAt: new Date() }, { session });
         await session.commitTransaction();
-        syncSearchIndex(own.product);
 
         const summary = (await inventorySummaries([productId])).get(productId);
         return sendSuccess(res, 'Price and stock updated', {
@@ -939,7 +925,6 @@ export const updateProductStatus = async (req, res) => {
         }
         product.status = status;
         await product.save();
-        syncSearchIndex(product);
         if (status === 'archived') return sendSuccess(res, 'Product archived', { product_id: product.product_id, status });
         const after = await reviewed(product);
         return sendSuccess(res, savedMessage(after.status, after.check).replace(/^Saved\. ?/, '') || 'Sent for review', {
@@ -964,7 +949,6 @@ export const deleteProduct = async (req, res) => {
         }
         product.deleted_at = new Date();
         await product.save();
-        syncSearchIndex({ product_id: product.product_id, status: 'deleted' });
         return sendSuccess(res, 'Product deleted', { product_id: product.product_id });
     } catch (err) {
         console.error('deleteProduct:', err);

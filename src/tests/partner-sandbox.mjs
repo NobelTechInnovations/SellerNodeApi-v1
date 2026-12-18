@@ -17,7 +17,6 @@ const { MongoMemoryServer } = createRequire(path.resolve(here, '../../../../test
 
 process.env.JWT_SECRET ||= 'sandbox-secret-only-for-local-tests';
 process.env.NODE_ENV = 'test';
-process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 process.env.PARTNER_WEBHOOKS = 'off'; // /test/tick sends them
 
 const { default: partnerModule } = await import('../modules/partner/index.js');

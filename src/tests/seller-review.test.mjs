@@ -18,7 +18,6 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
-process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 delete process.env.GOOGLE_MAPS_API_KEY;
 
 const { _setPlacesTransport } = await import('@oykloom/events/places');

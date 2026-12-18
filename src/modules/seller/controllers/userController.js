@@ -1,5 +1,6 @@
 import User from '../../../models/users/user.js';
 import { createOtpLogin } from '@oykloom/events/fast';
+import { createGoogleSignIn, googleBrokenPage } from '@oykloom/events/google';
 import SellerWarehouses from '../../../models/users/sellerWarehouse.js';
 import SellerBankDetails from '../../../models/users/sellerBankDetails.js';
 import jwt from 'jsonwebtoken';
@@ -15,6 +16,60 @@ import { locateAddress } from '../../../services/sellers/places.js';
 const otpLogin = createOtpLogin({ prefix: 'seller', digits: 4 });
 
 const JWT_SECRET = process.env.JWT_SECRET;
+
+// "Continue with Google": the seller app comes back on oykloom-seller://auth, the seller panel on {SELLER_PANEL_URL}/auth/google.
+export const googleSignIn = createGoogleSignIn({
+  name: 'seller',
+  callbackPath: '/v1/seller/user/google/callback',
+  targets: { app: 'oykloom-seller://auth', web: () => (process.env.SELLER_PANEL_URL ? `${process.env.SELLER_PANEL_URL.replace(/\/+$/, '')}/auth/google` : null) },
+  secret: () => process.env.JWT_SECRET,
+});
+
+/** Puts a Google account on a seller; refuses one that belongs to another number. → error text or null */
+async function linkGoogle(user, g) {
+  if (user.google?.sub && user.google.sub !== g.sub) return 'This number is already linked to another Google account. Sign in with that Google account or with the number’s code.';
+  if (await User.exists({ 'google.sub': g.sub, _id: { $ne: user._id } })) return 'This Google account is already linked to another Oykloom seller number.';
+  user.google = { sub: g.sub, email: g.email, linkedAt: user.google?.linkedAt || new Date() };
+  if (!user.email && g.email && !(await User.exists({ _id: { $ne: user._id }, email: g.email, deleted_at: null }))) user.email = g.email;
+  if (!user.name && g.name && g.name.length >= 2) user.name = g.name;
+  await user.save();
+  return null;
+}
+
+const signedIn = (user) => ({
+  user: { id: user._id, phone: user.phone, name: user.name ? user.name : user.phone },
+  isNewUser: false,
+  token: jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1d' }),
+});
+
+export const googleConfig = (req, res) => sendSuccess(res, 'Google sign-in', googleSignIn.config());
+
+export const googleStart = (req, res) => {
+  try {
+    return sendSuccess(res, 'Google sign-in started', googleSignIn.start({ target: req.body?.target === 'web' ? 'web' : 'app' }));
+  } catch (error) {
+    return sendError(res, error.message, {}, error.statusCode || 503);
+  }
+};
+
+export const googleCallback = async (req, res) => {
+  const to = await googleSignIn.callback(req.query);
+  if (!to) return res.status(400).type('html').send(googleBrokenPage());
+  return res.redirect(303, to);
+};
+
+/** Google's answer → signed in when the Google account is linked; else the phone-code step with a link token. */
+export const googleFinish = async (req, res) => {
+  try {
+    const g = await googleSignIn.finish({ code: req.body?.code, ticket: req.body?.ticket });
+    const user = await User.findOne({ 'google.sub': g.sub, deleted_at: null });
+    if (!user) return sendSuccess(res, 'Add your mobile number', { needsPhone: true, link: googleSignIn.linkToken(g), email: g.email, name: g.name });
+    if (['banned', 'suspended'].includes(user.status)) return sendError(res, 'This seller account is closed. Please contact Oykloom support.', {}, 403);
+    return sendSuccess(res, 'Signed in with Google', signedIn(user), 201);
+  } catch (error) {
+    return sendError(res, error.expose ? error.message : 'Google sign-in didn’t work. Please try again.', {}, error.statusCode || 400);
+  }
+};
 
 // REGISTER: the signed-in seller's name, email and password (sign-up step 1).
 // The account itself was made when the phone's OTP was verified.
@@ -97,6 +152,15 @@ export const otpGenrate = async (req, res) => {
 export const verifyOtp = async (req, res) => {
   try {
     const { phone, otp } = req.body;
+    // A Google account seen for the first time is linked to the number once its code is right.
+    let linking = null;
+    if (typeof req.body.google === 'string' && req.body.google) {
+      try {
+        linking = googleSignIn.readLink(req.body.google);
+      } catch (error) {
+        return sendError(res, error.message, {}, 400);
+      }
+    }
     const check = await otpLogin.verify(phone, otp);
     if (!check.ok) return sendError(res, check.message, {}, check.status);
 
@@ -106,6 +170,7 @@ export const verifyOtp = async (req, res) => {
     if (!user) {
       user = new User({ phone });
       await user.save();
+      if (linking) await linkGoogle(user, linking);
 
       const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
 
@@ -115,6 +180,10 @@ export const verifyOtp = async (req, res) => {
       },201);
     }
 
+    if (linking) {
+      const problem = await linkGoogle(user, linking);
+      if (problem) return sendError(res, problem, {}, 409);
+    }
     const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1d' });
     
     // 4. Respond

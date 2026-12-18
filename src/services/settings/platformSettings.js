@@ -258,7 +258,37 @@ export async function testIntegration(section, { to } = {}) {
         return { ok: r.sent, detail: r.sent ? `Test email sent to ${to}.` : `Not sent (${r.message || r.reason}).` };
     }
     if (section === 'google_maps') return testGoogleKey(values.api_key);
+    if (section === 'google_signin') return testGoogleSignIn(values);
     return { ok: true, detail: 'Saved. Place a small test order with online payment to check PayU.' };
+}
+
+/** The addresses Google must accept as "Authorised redirect URIs" for this OAuth client. */
+export function googleRedirectUris(base = process.env.PUBLIC_API_URL) {
+    const api = String(base || '').replace(/\/+$/, '');
+    if (!api) return [];
+    return ['/v1/shop/auth/google/callback', '/v1/seller/user/google/callback', '/v1/cafe/partner/auth/google/callback'].map((p) => api + p);
+}
+
+/**
+ * Google sign-in keys: Google answers a made-up sign-in code with "invalid_grant" when the client
+ * ID and secret are right, and "invalid_client" when they aren't. Nothing is signed in.
+ */
+async function testGoogleSignIn({ client_id: clientId, client_secret: secret }) {
+    const uris = googleRedirectUris();
+    if (!uris.length) return { ok: false, detail: 'PUBLIC_API_URL is not set on the server, so Google can’t send people back. Ask the developer to set it.' };
+    const body = new URLSearchParams({ grant_type: 'authorization_code', code: 'oykloom-key-check', client_id: clientId, client_secret: secret, redirect_uri: uris[0] });
+    let answer = {};
+    try {
+        const r = await fetch(process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(8000) });
+        answer = await r.json().catch(() => ({}));
+    } catch {
+        return { ok: false, detail: 'Couldn’t reach Google. Try again in a minute.' };
+    }
+    const register = `In Google Cloud ▸ Credentials ▸ this OAuth client, add these Authorised redirect URIs: ${uris.join(' , ')}`;
+    if (answer.error === 'invalid_grant') return { ok: true, detail: `Google accepted the client ID and secret. ${register}` };
+    if (answer.error === 'redirect_uri_mismatch') return { ok: false, detail: `The keys are right but Google doesn’t know Oykloom’s address yet. ${register}` };
+    if (answer.error === 'invalid_client' || answer.error === 'unauthorized_client') return { ok: false, detail: 'Google refused the client ID or secret. Copy both again from the same OAuth client (type: Web application).' };
+    return { ok: false, detail: `Google answered: ${answer.error_description || answer.error || 'no answer'}.` };
 }
 
 // WhatsApp reads its keys from the applied settings; a test uses the saved ones before the minute's reload.

@@ -21,7 +21,6 @@ const { MongoMemoryServer } = requireE2e('mongodb-memory-server');
 const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oykloom-media-'));
 process.env.JWT_SECRET = 'test-secret-only-for-this-test';
 process.env.NODE_ENV = 'test';
-process.env.ALGOLIA_APP_ID = ''; // never the real search index, whatever .env says
 process.env.MEDIA_STORAGE = 'local';
 process.env.MEDIA_DIR = mediaDir;
 process.env.MEDIA_PUBLIC_URL = 'https://api.example.test/media';
