@@ -22,13 +22,13 @@ import {
     mergeAppSettings,
     PROMO_PLACES,
     PROMOS_PER_PLACE,
-    validateAppSettings,
-} from '@oykloom/events';
+    validateAppSettings, sendZohoEmail } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
 import { bus } from '../../events/bus.js';
 import Category from '../../models/products/category.js';
 import { sendEmail } from '../messaging/email.js';
+import { aiSetup } from '../ai/ai.js';
 
 /*
  * Settings ▸ Fees, Settings ▸ Keys, Settings ▸ Business and Settings ▸ App in the admin panel.
@@ -57,6 +57,8 @@ export function startSettings({ logger = console } = {}) {
     const go = () => {
         syncer().start();
         logger.log?.('[settings] fees and keys loaded from platform_settings');
+        // A key saved before the other services could read it goes out once now.
+        aiSetup().then(shareAiKey).catch((err) => logger.warn?.('[settings] AI key not shared:', err.message));
     };
     if (mongoose.connection.readyState === 1) go();
     else mongoose.connection.once('connected', go);
@@ -223,6 +225,24 @@ async function storeSealed(sealed, metaPatch) {
     await publish('integrations', { sealed }, version);
 }
 
+/**
+ * Sends the AI provider, model and key (Settings ▸ AI) to the other services, sealed with the
+ * other keys as section "ai": the café service reads menu photos with it and every service's
+ * support chat answers with it. Not a Keys page section; null removes it.
+ */
+export async function shareAiKey(setup) {
+    if (!settingsSecretReady()) return false;
+    const { sealed } = await sealedNow();
+    const want = setup ? { provider: setup.provider, model: setup.model, key: setup.key } : null;
+    const have = sealed.ai ? openSettings(sealed.ai) : null;
+    if (JSON.stringify(want) === JSON.stringify(have)) return false;
+    const next = { ...sealed };
+    if (want) next.ai = sealSettings(want);
+    else delete next.ai;
+    await storeSealed(next, { 'meta.ai': { updated_at: new Date() } });
+    return true;
+}
+
 export async function saveIntegration(section, input = {}, staffId = null) {
     if (!INTEGRATIONS[section]) throw new SettingsError(404, 'Unknown key section');
     if (!settingsSecretReady()) throw new SettingsError(503, 'The server needs SETTINGS_SECRET (the same long random value in every service’s .env) before keys can be saved.');
@@ -264,6 +284,13 @@ export async function testIntegration(section, { to } = {}) {
         if (!to) throw new SettingsError(400, 'Enter a phone number to send the test to.');
         const r = await sendSmsOtp(to, '123456', { authKey: values.auth_key, templateId: values.template_id });
         return { ok: r.sent, detail: r.sent ? 'Test code 123456 sent by SMS.' : `Not sent (${r.message || r.reason}).` };
+    }
+    if (section === 'zoho_email') {
+        if (!to) throw new SettingsError(400, 'Enter an email address to send the test to.');
+        // Test only this section (with the WhatsApp Zoho key when it has none of its own), then restore the full set.
+        const only = { zoho_email: sealed.zoho_email, ...(sealed.zoho_whatsapp ? { zoho_whatsapp: sealed.zoho_whatsapp } : {}) };
+        const r = await withValues(only, () => sendZohoEmail({ to, subject: 'Oykloom test email', text: 'This is a test from Oykloom admin settings. Email via Zoho works.' })).finally(() => setIntegrationSettings(sealed));
+        return { ok: r.sent, detail: r.sent ? `Test email sent to ${to} via Zoho.` : r.reason === 'not_configured' ? 'Not sent: add a Zoho key here or under WhatsApp via Zoho.' : `Not sent (${r.message || r.reason}).` };
     }
     if (section === 'smtp') {
         if (!to) throw new SettingsError(400, 'Enter an email address to send the test to.');

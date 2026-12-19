@@ -1,9 +1,9 @@
-import { integration } from '@oykloom/events';
+import { integration, sendZohoEmail, zohoEmailConfigured } from '@oykloom/events';
 
 /**
- * Email through any SMTP mailbox (Zoho, Gmail, Amazon SES, Brevo …), set up in
- * the admin panel (Settings ▸ Keys ▸ Email). Uses nodemailer when the service
- * has it installed (this service); otherwise reports not_installed.
+ * Email: Zoho first, as Oyklane sends it (Settings ▸ Keys ▸ Email via Zoho),
+ * else any SMTP mailbox (Settings ▸ Keys ▸ Email). SMTP uses nodemailer when the
+ * service has it installed (this service); otherwise reports not_installed.
  */
 const cfg = () => {
     const s = integration('smtp') || {};
@@ -18,10 +18,15 @@ const cfg = () => {
     };
 };
 
-export const emailConfigured = () => { const c = cfg(); return Boolean(c.host && c.user && c.password && c.fromEmail); };
+const smtpConfigured = () => { const c = cfg(); return Boolean(c.host && c.user && c.password && c.fromEmail); };
+export const emailConfigured = () => zohoEmailConfigured() || smtpConfigured();
 
-/** { to, subject, text, html? } → { sent, id?, reason?, message? }. Never throws. */
+/** { to, subject, text, html? } → { sent, id?, reason?, message? }. Never throws. override = an SMTP setup to try (Settings ▸ Keys ▸ Send a test). */
 export async function sendEmail({ to, subject, text, html } = {}, override = null) {
+    if (!override && zohoEmailConfigured()) {
+        const z = await sendZohoEmail({ to, subject, text, html });
+        if (z.sent || !smtpConfigured()) return z;
+    }
     const c = override ? { ...cfg(), ...override } : cfg();
     if (!c.host || !c.user || !c.password || !c.fromEmail) return { sent: false, reason: 'not_configured' };
     if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(to))) return { sent: false, reason: 'bad_address' };

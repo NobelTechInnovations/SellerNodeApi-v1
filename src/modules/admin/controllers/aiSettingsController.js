@@ -1,5 +1,6 @@
 import { aiSettingsView, saveAiSettings, aiSetup, completeJson } from '../../../services/ai/ai.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
+import { shareAiKey } from '../../../services/settings/platformSettings.js';
 
 // Settings ▸ AI in the admin panel: the provider and key behind the automatic
 // listing check and "Write with AI". The key is write-only: it is never returned.
@@ -18,6 +19,7 @@ export const getAiSettings = async (req, res) => {
 export const putAiSettings = async (req, res) => {
     try {
         const settings = await saveAiSettings(req.body || {}, req.admin?._id);
+        await shareAiKey(await aiSetup()).catch((err) => console.warn('AI key not shared:', err.message));
         return sendSuccess(res, 'AI settings saved', { settings });
     } catch (err) {
         if (err.status === 400) return sendError(res, err.message, null, 400);

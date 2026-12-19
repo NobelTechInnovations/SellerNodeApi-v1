@@ -8,8 +8,9 @@ import { seal, open } from '../../modules/partner/tokens.js';
  *   nvidia     NVIDIA's hosted models, through their OpenAI-compatible API
  *
  * Staff choose the provider and enter the key in the admin panel (Settings ▸ AI);
- * nothing is read from the server's environment. The key is stored sealed and
- * never leaves this service. Two jobs use it: the listing check before a product
+ * nothing is read from the server's environment. The key is stored sealed; it reaches the
+ * other services only sealed with SETTINGS_SECRET (shareAiKey, for the menu reader and the
+ * support chat). Two jobs here use it: the listing check before a product
  * goes live (services/catalog/listingReview.js) and "Write with AI" in the seller
  * panel (services/ai/productCopy.js).
  */

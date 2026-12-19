@@ -1,3 +1,4 @@
+import { supportHandlers } from '../services/support/supportChat.js';
 import { TOPICS, EVENTS } from '@oykloom/events';
 import { bus } from './bus.js';
 import { startCatalogPublisher } from './catalogPublisher.js';
@@ -63,7 +64,8 @@ export function startEvents() {
     bus.subscribe({
         group: 'support',
         topics: [TOPICS.SUPPORT],
-        handlers: { [EVENTS.COMPLAINT_FILED]: storeComplaint, [EVENTS.COMPLAINT_MESSAGE]: storeComplaintMessage },
+        // and support chats: from every app into the staff inbox, staff answers back to the seller panel's chats
+        handlers: { [EVENTS.COMPLAINT_FILED]: storeComplaint, [EVENTS.COMPLAINT_MESSAGE]: storeComplaintMessage, ...supportHandlers },
     });
 
     // Product reviews → Admin ▸ Reviews and the seller's Reviews page.
