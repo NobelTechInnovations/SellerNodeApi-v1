@@ -22,6 +22,11 @@ import {
     mergeAppSettings,
     PROMO_PLACES,
     PROMOS_PER_PLACE,
+    BANNER_SLOTS,
+    LINK_KINDS,
+    SOCIAL_KEYS,
+    DEFAULT_FAQS,
+    offerTag,
     validateAppSettings, sendZohoEmail } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
@@ -157,6 +162,15 @@ async function categoryChoices() {
         .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** Each Oykloom offer's use so far, from the orders sellers got: { [offer id]: { orders, discount } }. */
+async function offerUsage() {
+    const rows = await mongoose.connection.db.collection('orders').aggregate([
+        { $match: { 'extra.offer.id': { $exists: true }, status: { $nin: ['payment_failed'] } } },
+        { $group: { _id: '$extra.offer.id', groups: { $addToSet: '$order_group_id' }, discount: { $sum: { $ifNull: ['$extra.offer.amount', 0] } } } },
+    ]).toArray();
+    return Object.fromEntries(rows.map((r) => [String(r._id), { orders: r.groups.length, discount: Math.round(r.discount * 100) / 100 }]));
+}
+
 export async function appSettingsView() {
     const doc = await collection().findOne({ _id: 'app' });
     return {
@@ -165,32 +179,68 @@ export async function appSettingsView() {
         categories: await categoryChoices(),
         promo_places: PROMO_PLACES,
         promos_per_place: PROMOS_PER_PLACE,
+        banner_slots: BANNER_SLOTS,
+        link_kinds: LINK_KINDS,
+        social_keys: SOCIAL_KEYS,
+        default_faqs: DEFAULT_FAQS,
+        offer_limits: { max_percent: getPolicy().shopOfferMaxPercent, max_flat: getPolicy().shopOfferMaxFlat, max_days: getPolicy().shopOfferMaxDays },
+        offer_usage: await offerUsage().catch(() => ({})),
         updated_at: doc?.updated_at || null,
         updated_by: doc?.updated_by || null,
     };
 }
 
+// The parts of the App section staff save from their own pages: the App page keeps the others as stored.
+const OWN_PARTS = ['promos', 'offers', 'banners', 'pages'];
+
 /**
- * Saves the whole App section (the admin page sends all of it). Promo cards are the super
- * admin's: unless `promos` is given here (savePromoCards), the stored ones are kept.
+ * Saves the App section. `input` is the App page (service tabs, category tabs, colours);
+ * promo cards (super admin), offers, banners and pages come from their own pages
+ * (`parts`), else the stored ones are kept.
  */
-export async function saveAppSettings(input = {}, staffId = null, { promos } = {}) {
+export async function saveAppSettings(input = {}, staffId = null, parts = {}) {
     const categories = await categoryChoices();
     const stored = (await collection().findOne({ _id: 'app' }))?.values || {};
-    const body = { ...(input && typeof input === 'object' ? input : {}), promos: promos ?? stored.promos ?? [] };
-    const { values, errors } = validateAppSettings(body, { categoryIds: new Set(categories.map((c) => c._id)) });
+    const body = { ...(input && typeof input === 'object' ? input : {}) };
+    for (const k of OWN_PARTS) body[k] = parts[k] ?? stored[k] ?? (k === 'pages' ? undefined : []);
+    // A banner that opened an offer staff removed opens nothing now.
+    if (parts.offers) {
+        const ids = new Set(parts.offers.map((o) => String(o?.id || '').toLowerCase()));
+        body.banners = (body.banners || []).map((b) => (b?.link?.kind === 'offer' && !ids.has(String(b.link.value || '').toLowerCase()) ? { ...b, link: { kind: 'none', value: '' } } : b));
+    }
+    const { values, errors } = validateAppSettings(body, { categoryIds: new Set(categories.map((c) => c._id)), offerLimits: Boolean(parts.offers) });
     if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    // Offers marked "tell buyers" go out once, when saved while running.
+    const now = Date.now();
+    const announce = parts.offers ? values.offers.filter((o) => o.announce && !o.announced_at && o.active
+        && (!o.starts || Date.parse(o.starts) <= now) && (!o.ends || Date.parse(o.ends) > now)) : [];
+    for (const o of announce) o.announced_at = new Date(now).toISOString();
     const version = Date.now();
     await syncer().save('app', values, version);
     await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
     await publish('app', { values }, version);
+    for (const o of announce) {
+        await bus.publish(EVENTS.BUYER_NOTICE, `offer:${o.id}`, {
+            room: 'buyers',
+            type: 'offer.new',
+            title: o.title,
+            body: o.text || `${offerTag(o)}${o.code ? ` with code ${o.code}` : ''} at checkout.`,
+            data: { offer_id: o.id },
+        }).catch((err) => console.warn(`[settings] offer ${o.id} not announced: ${err.message}`));
+    }
     return appSettingsView();
 }
 
+/** Admin ▸ Offers: replaces Oykloom's offers. */
+export const saveShopOffers = (offers = [], staffId = null) => saveAppSettings(null, staffId, { offers: Array.isArray(offers) ? offers : [] });
+/** Settings ▸ App ▸ Banners. */
+export const saveBanners = (banners = [], staffId = null) => saveAppSettings(null, staffId, { banners: Array.isArray(banners) ? banners : [] });
+/** Settings ▸ Pages: FAQs and "Follow us" links. */
+export const savePages = (pages = {}, staffId = null) => saveAppSettings(null, staffId, { pages: pages && typeof pages === 'object' ? pages : {} });
+
 /** Settings ▸ Promo cards (super admin): replaces the cards, keeps the rest of the App section as stored. */
 export async function savePromoCards(cards = [], staffId = null) {
-    const stored = mergeAppSettings((await collection().findOne({ _id: 'app' }))?.values || {});
-    return saveAppSettings(stored, staffId, { promos: Array.isArray(cards) ? cards : [] });
+    return saveAppSettings(null, staffId, { promos: Array.isArray(cards) ? cards : [] });
 }
 
 // ─────────────────────────────── keys (integrations)

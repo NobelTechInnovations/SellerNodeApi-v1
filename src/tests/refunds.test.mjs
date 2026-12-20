@@ -64,6 +64,20 @@ test('staff see what they must do: cash refunds to pay and online ones PayU refu
     assert.deepEqual((await list('done')).refunds.map((r) => r.order_number), ['OK-5']);
 });
 
+test('money put back in the buyer\'s Oykloom balance is shown as that, never as PayU\'s or staff\'s to pay', async () => {
+    await heard({ order_number: 'OK-6', key: 'cancellation', method: 'balance', gateway: 'balance', status: 'processed', amount: 100, token: 'RF1', processed_at: new Date(T) });
+    await heard({ order_number: 'OK-6', key: 'cancellation:rest', method: 'original', gateway: 'payu', status: 'processing', request_id: 'r6', amount: 220, token: 'RF2' });
+    await heard({ order_number: 'OK-7', key: 'cancellation', method: 'balance', gateway: 'balance', status: 'initiated', amount: 50, token: 'RF3' });
+    const [back] = (await list('done')).refunds;
+    assert.deepEqual([back.to_balance, back.online, back.payu, back.upi], [true, false, null, null]);
+    const sending = (await list('sending')).refunds;
+    const rest = sending.find((r) => r.order_number === 'OK-6');
+    assert.deepEqual([rest.to_balance, rest.online, rest.payu.request_id], [false, true, 'r6']);
+    const waiting = sending.find((r) => r.order_number === 'OK-7');
+    assert.deepEqual([waiting.to_balance, waiting.online, waiting.can_pay, waiting.can_retry], [true, false, false, false]);
+    assert.equal((await list('todo')).refunds.length, 0);
+});
+
 test('an event that comes twice or late changes nothing', async () => {
     await heard({ status: 'processed' }, 5);
     await heard({ status: 'processed' }, 5);

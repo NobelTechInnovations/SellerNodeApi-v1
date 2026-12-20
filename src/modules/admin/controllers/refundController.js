@@ -16,6 +16,8 @@ const FILTERS = { todo: TODO, sending: { $and: [OPEN, { $nor: [TODO] }] }, done:
 const view = (r) => {
     const waiting = !r.decision;
     const manual = r.gateway === 'manual';
+    const toBalance = r.gateway === 'balance'; // the part paid from the Oykloom balance: buyer-service puts it back at once
+    const online = !manual && !toBalance;
     return {
         id: String(r._id),
         order_number: r.order_number,
@@ -23,20 +25,21 @@ const view = (r) => {
         reason: r.reason,
         amount: r.amount,
         order_amount: r.order_amount,
-        online: !manual,
+        online,
+        to_balance: toBalance,
         upi: r.method?.startsWith('upi:') ? r.method.slice(4) : null,
         status: r.status,
         buyer: { id: r.customer_id, name: r.customer_name },
         error: r.error,
-        payu: manual ? null : { token: r.token, request_id: r.request_id },
+        payu: online ? { token: r.token, request_id: r.request_id } : null,
         bank_ref: r.bank_ref || r.paid_reference || null,
         paid_by: r.paid_by,
         initiated_at: r.initiated_at,
         expected_by: r.expected_by,
         processed_at: r.processed_at,
         decision: r.decision,
-        can_pay: waiting && (manual ? ['initiated', 'failed'].includes(r.status) : r.status === 'failed' || (r.status === 'processing' && !r.request_id)),
-        can_retry: waiting && !manual && r.status === 'failed',
+        can_pay: waiting && !toBalance && (manual ? ['initiated', 'failed'].includes(r.status) : r.status === 'failed' || (r.status === 'processing' && !r.request_id)),
+        can_retry: waiting && online && r.status === 'failed',
     };
 };
 

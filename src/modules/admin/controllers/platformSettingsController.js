@@ -1,6 +1,7 @@
 import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
     businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings, savePromoCards,
+    saveShopOffers, saveBanners, savePages,
 } from '../../../services/settings/platformSettings.js';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
 import { media } from '../../../utils/s3Service.js';
@@ -61,13 +62,26 @@ export const putPromos = async (req, res) => {
     try { return res.json({ success: true, message: 'Promo cards saved. Phones show them within a few minutes.', data: await savePromoCards(req.body?.promos, staffId(req)) }); } catch (err) { return fail(res, err, 'putPromos'); }
 };
 
-/** A promo card's picture (multipart "file", JPG/PNG/WebP up to 2 MB) → its public URL. */
-export const postPromoImage = async (req, res) => {
+// Admin ▸ Offers (Oykloom pays the discount), Settings ▸ App ▸ Banners and Settings ▸ Pages.
+export const putOffers = async (req, res) => {
+    try { return res.json({ success: true, message: 'Offers saved. Buyers see them within a few minutes.', data: await saveShopOffers(req.body?.offers, staffId(req)) }); } catch (err) { return fail(res, err, 'putOffers'); }
+};
+export const putBanners = async (req, res) => {
+    try { return res.json({ success: true, message: 'Banners saved. Phones show them within a few minutes.', data: await saveBanners(req.body?.banners, staffId(req)) }); } catch (err) { return fail(res, err, 'putBanners'); }
+};
+export const putPages = async (req, res) => {
+    try { return res.json({ success: true, message: 'Pages saved. Phones show them within a few minutes.', data: await savePages(req.body?.pages, staffId(req)) }); } catch (err) { return fail(res, err, 'putPages'); }
+};
+
+/** A picture for a promo card, banner or offer (multipart "file", JPG/PNG/WebP up to 2 MB) → its public URL. */
+const settingsImage = (folder, what) => async (req, res) => {
     try {
         if (!req.file?.buffer?.length) return res.status(400).json({ success: false, message: 'Choose a picture.' });
         const type = sniffType(req.file.buffer);
         if (!['jpg', 'png', 'webp'].includes(type)) return res.status(400).json({ success: false, message: 'Use a JPG, PNG or WebP picture.' });
-        const { url } = await media.put({ key: mediaKey('promos', `card.${type}`), body: req.file.buffer, contentType: CONTENT_TYPES[type] });
+        const { url } = await media.put({ key: mediaKey(folder, `${what}.${type}`), body: req.file.buffer, contentType: CONTENT_TYPES[type] });
         return res.json({ success: true, data: { url } });
-    } catch (err) { return fail(res, err, 'postPromoImage'); }
+    } catch (err) { return fail(res, err, `post ${folder} image`); }
 };
+export const postPromoImage = settingsImage('promos', 'card');
+export const postBannerImage = settingsImage('banners', 'banner');

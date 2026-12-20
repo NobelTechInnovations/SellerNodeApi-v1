@@ -51,3 +51,47 @@ test('only the super admin can change promo cards', () => {
     assert.deepEqual(['super_admin', 'admin'].map((r) => allowed('/promos/image', 'post', r)), [true, false]);
     assert.deepEqual(['super_admin', 'admin'].map((r) => allowed('/app', 'put', r)), [true, true]);
 });
+
+// 20 Dec 2026: Oykloom offers, banners and pages are saved from their own pages; each keeps the others.
+test('offers, banners and pages each keep the other parts; a running offer marked "tell buyers" is told once', async () => {
+    const soon = new Date(Date.now() + 3 * 86400e3).toISOString();
+    const offer = { title: 'Weekend sale', text: '₹100 off orders over ₹999', kind: 'flat', value: 100, min_order: 999, ends: soon, announce: true };
+    const a = await settings.saveShopOffers([offer]);
+    const saved = a.values.offers[0];
+    assert.ok(saved.announced_at, 'told when saved while running');
+    assert.equal(a.values.promos.length, 2, 'promo cards kept');
+    const notices = async () => (await mongoose.connection.db.collection('outbox_events').find({ type: 'buyer.notice' }).toArray()).map((d) => JSON.parse(d.payload).data);
+    assert.equal((await notices()).length, 1);
+    assert.equal((await notices())[0].room, 'buyers');
+
+    const b = await settings.saveBanners([{ image: 'https://cdn.example.in/banner.jpg', slot: 'home_top', link: { kind: 'offer', value: saved.id } }]);
+    assert.equal(b.values.offers[0].announced_at, saved.announced_at, 'offers kept as they were');
+    assert.equal(b.values.banners[0].link.value, saved.id);
+
+    const again = await settings.saveShopOffers([{ ...saved, title: 'Weekend sale!' }]);
+    assert.equal((await notices()).length, 1, 'not told twice');
+    assert.equal(again.values.banners.length, 1, 'banners kept');
+
+    // An offer removed: a banner that opened it opens nothing now.
+    const removed = await settings.saveShopOffers([]);
+    assert.deepEqual(removed.values.banners[0].link, { kind: 'none', value: '' });
+
+    const p = await settings.savePages({ faqs: [{ topic: 'Orders', q: 'Where is my order?', a: 'Open Your orders.' }], social: { instagram: 'https://instagram.com/oykloom' } });
+    assert.equal(p.values.pages.faqs.length, 1);
+    assert.equal(p.values.banners.length, 1);
+    assert.equal(p.values.promos.length, 2);
+    await assert.rejects(settings.saveShopOffers([{ ...offer, kind: 'percent', value: 90, max_discount: 100 }]), /50%/);
+});
+
+test('admins and super admins manage offers, banners and pages', () => {
+    const layer = (p, method) => routes.stack.find((l) => l.route?.path === p && l.route.methods[method]);
+    const allowed = (p, method, role) => {
+        let ok = false;
+        const res = { status() { return this; }, json() { return this; } };
+        layer(p, method).route.stack[1].handle({ admin: { role } }, res, () => { ok = true; });
+        return ok;
+    };
+    for (const [p, m] of [['/offers', 'put'], ['/banners', 'put'], ['/banners/image', 'post'], ['/pages', 'put']]) {
+        assert.deepEqual(['super_admin', 'admin', 'manager', 'support'].map((r) => allowed(p, m, r)), [true, true, false, false], p);
+    }
+});

@@ -17,8 +17,8 @@ const refundSchema = new Schema({
     order_amount: Number,
     reason: String,
     amount: Number,
-    method: String,  // original, or upi:<id> (cash on delivery)
-    gateway: String, // payu: sent by itself; manual: staff pay it
+    method: String,  // original, upi:<id> (cash on delivery), or balance
+    gateway: String, // payu: sent by itself; manual: staff pay it; balance: back in the buyer's Oykloom balance at once
     status: { type: String, enum: ['initiated', 'processing', 'processed', 'failed'] },
     token: String,      // our id for it at PayU
     request_id: String, // PayU's id for it

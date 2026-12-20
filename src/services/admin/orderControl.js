@@ -75,6 +75,8 @@ export async function orderDetail(idOrNumber) {
             delivery: o.extra?.fees?.delivery ?? o.shipping ?? 0,
             platform: o.extra?.fees?.platform ?? 0,
             handling: o.extra?.fees?.handling ?? 0,
+            // Oykloom's own offer: already off paid_by_buyer, paid by Oykloom (the seller's fees and payout are on the full price).
+            offer: o.extra?.offer?.amount > 0 ? { title: o.extra.offer.title || '', code: o.extra.offer.code || null, amount: o.extra.offer.amount } : null,
             paid_by_buyer: o.final_amount,
             refund: o.refund || 0,
         },
