@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { ADMIN_ROLES } from '@oykloom/events';
 import Admin from '../../../models/admin/Admin.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
+import { passwordProblem, savePassword } from '../../../services/admin/staffPasswords.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PUBLIC = 'name email role active last_login_at createdAt';
@@ -35,7 +36,8 @@ export const createStaff = async (req, res) => {
 
     if (name.length < 2) return sendError(res, 'Name must be at least 2 characters', null, 400);
     if (!EMAIL_RE.test(email)) return sendError(res, 'Enter a valid email', null, 400);
-    if (password.length < 8) return sendError(res, 'Password must be at least 8 characters', null, 400);
+    const problem = passwordProblem(password);
+    if (problem) return sendError(res, problem, null, 400);
     if (!ADMIN_ROLES.includes(role)) return sendError(res, `Role must be one of ${ADMIN_ROLES.join(', ')}`, null, 400);
 
     const taken = await Admin.findOne({ email }).collation({ locale: 'en', strength: 2 }).lean();
@@ -88,8 +90,8 @@ export const resetStaffPassword = async (req, res) => {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) return sendError(res, 'Invalid staff id', null, 400);
     const password = String(req.body?.password || '');
-    if (password.length < 8) return sendError(res, 'Password must be at least 8 characters', null, 400);
-    const result = await Admin.updateOne({ _id: id }, { $set: { password: await bcrypt.hash(password, 10) } });
-    if (!result.matchedCount) return sendError(res, 'Staff account not found', null, 404);
+    const problem = passwordProblem(password);
+    if (problem) return sendError(res, problem, null, 400);
+    if (!(await savePassword({ _id: id }, password))) return sendError(res, 'Staff account not found', null, 404);
     return sendSuccess(res, 'Password changed');
 };

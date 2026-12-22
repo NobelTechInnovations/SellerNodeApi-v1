@@ -27,6 +27,9 @@ const adminAuth = async (req, res, next) => {
         if (!admin || admin.active === false) {
             return sendError(res, 'Staff account not found or disabled', null, 401);
         }
+        if (admin.password_changed_at && decoded.iat < Math.floor(admin.password_changed_at.getTime() / 1000)) {
+            return sendError(res, 'Your password was changed. Sign in again.', null, 401);
+        }
         if (!ADMIN_ROLES.includes(admin.role)) {
             return sendError(res, 'Access denied. Staff login required.', null, 403);
         }

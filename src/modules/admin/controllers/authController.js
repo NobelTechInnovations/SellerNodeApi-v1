@@ -2,6 +2,8 @@ import Admin from '../../../models/admin/Admin.js';
 import bcrypt from 'bcryptjs';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { generateToken } from '../../../utils/jwt.js';
+import { emailConfigured } from '../../../services/messaging/email.js';
+import { adminPanelUrl, emailPasswordLink, isOldSeedPassword, passwordProblem, usePasswordLink } from '../../../services/admin/staffPasswords.js';
 
 // POST /v1/admin/auth — staff login (email + password)
 export const login = async (req, res) => {
@@ -9,6 +11,7 @@ export const login = async (req, res) => {
         const email = String(req.body?.email || '').trim().toLowerCase();
         const password = String(req.body?.password || '');
         if (!email || !password) return sendError(res, 'Email and password are required', null, 400);
+        if (isOldSeedPassword(password)) return sendError(res, 'This password was in our old code, so it no longer works. Use “Forgot password?” to choose a new one.', null, 403);
 
         // case-insensitive email match
         const admin = await Admin.findOne({ email }).collation({ locale: 'en', strength: 2 }).select('+password');
@@ -23,6 +26,34 @@ export const login = async (req, res) => {
     } catch (err) {
         console.error('admin login:', err.message);
         return sendError(res, 'Failed to login', null, 500);
+    }
+};
+
+// POST /v1/admin/auth/forgot { email }: a link to choose a new password, by email. The answer is the same for
+// every email and is given before anything is looked up, so nobody can find out who works here.
+export const forgotPassword = async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) return sendError(res, 'Enter your email', null, 400);
+    if (!emailConfigured() || !adminPanelUrl()) {
+        console.warn(`[staff] no password email: ${emailConfigured() ? 'ADMIN_PANEL_URL is not set' : 'no email in Settings ▸ Keys'}`);
+        return sendError(res, 'Password emails are not set up yet. Ask the owner to give you a new password under Staff.', null, 503);
+    }
+    sendSuccess(res, 'If this email belongs to a staff account, the link is on its way. It works for 1 hour.');
+    await emailPasswordLink(email).catch((err) => console.error('[staff] password link:', err.message));
+};
+
+// POST /v1/admin/auth/reset { token, password }: token is the part of the link behind the #.
+export const resetPassword = async (req, res) => {
+    const password = String(req.body?.password || '');
+    const problem = passwordProblem(password);
+    if (problem) return sendError(res, problem, null, 400);
+    try {
+        const admin = await usePasswordLink(String(req.body?.token || ''), password);
+        if (!admin) return sendError(res, 'This link was already used or is too old. Ask for a new one.', null, 400);
+        return sendSuccess(res, 'Password saved', { email: admin.email });
+    } catch (err) {
+        console.error('admin reset password:', err.message);
+        return sendError(res, 'Could not save the password. Try again.', null, 500);
     }
 };
 
