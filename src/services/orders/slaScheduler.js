@@ -2,10 +2,9 @@ import mongoose from 'mongoose';
 import { createLease, sleep, DELIVERY_TYPES } from '@oykloom/events';
 import Order from '../../models/orders/order.js';
 import { changeOrderStatus } from '../../events/orderEvents.js';
-import { PRE_DISPATCH } from './orderRules.js';
-
-// Before the seller accepted (accept moves an order to processing).
-const NOT_ACCEPTED = PRE_DISPATCH.filter((s) => s !== 'processing');
+import { NOT_ACCEPTED, PRE_DISPATCH } from './orderRules.js';
+import { runReturns } from './returns.js';
+import { runShopNotices } from '../shopNotices.js';
 
 /**
  * Cancels same-day orders the seller has not shipped by auto_cancel_at
@@ -62,6 +61,10 @@ export function startSlaScheduler({ logger = console } = {}) {
                 if (n) logger.log(`[sla] cancelled ${n} same-day order(s) not shipped in time`);
                 const m = await rejectUnacceptedShared();
                 if (m) logger.log(`[sla] ${m} shared order(s) not accepted in time, moving to the next shop`);
+                const r = await runReturns();
+                if (r.approved || r.asked) logger.log(`[returns] ${r.approved} approved without an answer, ${r.asked} driver(s) asked`);
+                const s = await runShopNotices();
+                if (s) logger.log(`[notices] ${s} reminder(s) to shops`);
             } catch (err) {
                 logger.warn(`[sla] check failed: ${err.message}`);
             } finally {

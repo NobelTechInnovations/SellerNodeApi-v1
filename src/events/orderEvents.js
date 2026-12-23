@@ -34,7 +34,7 @@ const STOCK_RETURNING = ['cancelled', 'rejected', 'failed'];
 
 // ─────────────────────────────── helpers
 
-function eventPayload(order, extra = {}) {
+export function eventPayload(order, extra = {}) {
     return {
         order_number: order.order_number,
         order_id: String(order._id),
@@ -98,7 +98,7 @@ async function reserveStock(items, sellerId = null) {
     return { ok: true, taken };
 }
 
-function putBack(t) {
+export function putBack(t) {
     if (t.kind === 'offer') return ShopOffer.updateOne({ seller_id: t.seller_id, product_id: t.product_id }, { $inc: { stock: t.qty } });
     return t.kind === 'combination'
         ? ProductCombination.updateOne({ sku: t.sku }, { $inc: { stock: t.qty } })
@@ -239,8 +239,9 @@ export async function createSellerOrder(event) {
  * Seller (or admin) moves an order. Returns { ok, status, error }.
  * Packing an order (ready_to_ship) automatically requests a driver.
  */
-// by: seller | buyer | system | admin. chargeSeller: staff cancelled because of the seller (admin only).
-export async function changeOrderStatus(order, to, { reason = null, by = 'seller', forceLocal = false, set = {}, chargeSeller = false } = {}) {
+// by: seller | buyer | system | admin | staff | driver. chargeSeller: staff cancelled because of the seller (admin only).
+// push: list fields to add to; event: more fields for the event (returns).
+export async function changeOrderStatus(order, to, { reason = null, by = 'seller', forceLocal = false, set = {}, push = null, event = {}, chargeSeller = false } = {}) {
     const from = order.status;
     if (!canTransition(from, to)) {
         return { ok: false, error: `Order is "${from}" and cannot be moved to "${to}"` };
@@ -264,7 +265,7 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
         if (shopMiss && to === 'rejected') charge = null;
     }
     if (to === 'delivered') fields.delivered_at = now;
-    const res = await Order.updateOne({ _id: order._id, status: from }, { $set: { status: to, ...fields } });
+    const res = await Order.updateOne({ _id: order._id, status: from }, { $set: { status: to, ...fields }, ...(push ? { $push: push } : {}) });
     if (res.modifiedCount !== 1) return { ok: false, error: 'Order was changed by someone else, refresh and try again' };
     order.status = to;
     for (const [k, v] of Object.entries(fields)) if (!k.includes('.')) order[k] = v;
@@ -291,6 +292,7 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
         tracking: to === 'shipped' ? fields.tracking || null : undefined,
         return_note: to === 'return_in_process' || to === 'return_rejected' ? reason || null : undefined,
         reroute: shopMiss || undefined,
+        ...event,
     }));
     if (shopMiss) await recordShopMiss(order.seller_id).catch((err) => console.warn(`[shops] miss for ${order.order_number} not counted: ${err.message}`));
     if (to === 'ready_to_ship') await requestDelivery(order, { forceLocal });
@@ -299,27 +301,39 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
 
 // ─────────────────────────────── buyer actions (buyer-service events)
 
-/** The buyer cancelled before the seller packed it: no charge on anyone; a driver job is withdrawn. */
+/** The buyer cancelled before a driver picked it up: no charge for the cancel; a driver job is withdrawn. */
 export async function applyBuyerCancel(event) {
     const d = event.data || {};
     const order = await Order.findOne({ order_number: d.order_number });
     if (!order || order.status === 'cancelled') return;
     const r = await changeOrderStatus(order, 'cancelled', { by: 'buyer', reason: d.reason || 'Cancelled by the buyer' });
-    if (!r.ok) console.warn(`[orders] buyer cancel of ${d.order_number} not applied: ${r.error}`);
+    if (!r.ok) {
+        console.warn(`[orders] buyer cancel of ${d.order_number} not applied: ${r.error}`);
+        // The buyer cancelled while a driver was on the way to the store, and the driver picked it up in
+        // those same seconds: it is on its way. The buyer is told to give their cancel code at the door;
+        // staff see it on the order (Admin ▸ Orders) in case the buyer takes it anyway.
+        const now = await Order.findOne({ _id: order._id }, { status: 1 }).lean();
+        if (now?.status === 'out_for_delivery') {
+            await Order.updateOne({ _id: order._id }, { $set: { 'extra.delivery.buyer_cancel_late': { at: new Date(d.cancelled_at || event.occurredAt || Date.now()), reason: d.reason || null } } });
+        }
+    }
 }
 
-/** The buyer asked to return delivered items: the seller decides in the panel. */
+/** The buyer asked to return delivered items: the seller decides in the panel (services/orders/returns.js). */
 export async function applyReturnRequest(event) {
     const d = event.data || {};
     await moveOrder(d.order_number, 'return_requested', {
         return_request: {
             items: d.items || [],
             reason: d.reason || null,
+            reason_code: d.reason_code || null,
             details: d.details || null,
+            photos: d.photos || [], // the buyer's own
             refund_method: d.refund_method || null,
             amount: d.amount || 0,
-            requested_at: d.requested_at || event.occurredAt || new Date(),
+            requested_at: new Date(d.requested_at || event.occurredAt || Date.now()),
             decision: null,
+            log: [{ at: new Date(d.requested_at || event.occurredAt || Date.now()), text: 'The buyer asked for a return' }],
         },
     });
 }
@@ -333,9 +347,24 @@ export async function applyReturnRequest(event) {
  * explicitly sends it to one (forceLocal).
  */
 export async function requestDelivery(order, { forceLocal = false } = {}) {
-    const [customer, lines, business, zone, seller] = await Promise.all([
+    const [{ shop, buyer }, lines] = await Promise.all([orderPlaces(order), OrderProduct.find({ order_id: order._id }).lean()]);
+    const deliveryType = order.delivery_type === DELIVERY_TYPES.STANDARD && !forceLocal ? DELIVERY_TYPES.STANDARD : DELIVERY_TYPES.SAME_DAY;
+    const eventType = deliveryType === DELIVERY_TYPES.STANDARD ? EVENTS.SHIPMENT_REQUESTED : EVENTS.DELIVERY_REQUESTED;
+
+    await bus.publish(eventType, order.order_number, eventPayload(order, {
+        delivery_type: deliveryType,
+        pickup: shop,
+        drop: buyer,
+        items: lines.map((l) => ({ name: l.product_instance?.name || l.sku || 'Item', quantity: l.qty, price: l.base_price })),
+        amount: order.final_amount,
+        payment: order.extra?.payment || null,
+    }));
+}
+
+/** The shop and the buyer of an order as a driver needs them: name, phone, address, PIN and [lng, lat]. */
+export async function orderPlaces(order) {
+    const [customer, business, zone, seller] = await Promise.all([
         order.orderCustomer ? OrderCustomer.findById(order.orderCustomer).lean() : OrderCustomer.findOne({ orderId: order._id }).lean(),
-        OrderProduct.find({ order_id: order._id }).lean(),
         SellerBusinessDetails.findOne({ seller_id: order.seller_id }).lean(),
         ServiceableZone.findOne({ seller_id: order.seller_id }).lean(),
         User.findById(order.seller_id).lean(),
@@ -349,29 +378,22 @@ export async function requestDelivery(order, { forceLocal = false } = {}) {
         ? [Number(customer.longitude), Number(customer.latitude)]
         : null;
 
-    const deliveryType = order.delivery_type === DELIVERY_TYPES.STANDARD && !forceLocal ? DELIVERY_TYPES.STANDARD : DELIVERY_TYPES.SAME_DAY;
-    const eventType = deliveryType === DELIVERY_TYPES.STANDARD ? EVENTS.SHIPMENT_REQUESTED : EVENTS.DELIVERY_REQUESTED;
-
-    await bus.publish(eventType, order.order_number, eventPayload(order, {
-        delivery_type: deliveryType,
-        pickup: {
+    return {
+        shop: {
             name: business?.business_name || seller?.name || 'Store',
             phone: seller?.phone || 'N/A',
             address: business?.business_address || zone?.seller_info?.business_address || 'N/A',
             pincode: business?.pincode || zone?.seller_info?.pincode || 'N/A',
             coordinates: pickupCoords,
         },
-        drop: {
+        buyer: {
             name: customer?.name || 'Customer',
             phone: customer?.phone || 'N/A',
             address: customer?.address || 'N/A',
             pincode: customer?.pincode || 'N/A',
             coordinates: dropCoords,
         },
-        items: lines.map((l) => ({ name: l.product_instance?.name || l.sku || 'Item', quantity: l.qty, price: l.base_price })),
-        amount: order.final_amount,
-        payment: order.extra?.payment || null,
-    }));
+    };
 }
 
 // ─────────────────────────────── delivery-service updates
@@ -388,8 +410,12 @@ export async function applyDeliveryEvent(event) {
             });
             break;
         case EVENTS.DELIVERY_ASSIGNED: {
-            const { changed, order } = await moveOrder(d.order_number, 'driver_accepted', { 'extra.delivery.driver': d.driver });
-            if (changed) {
+            const { changed, order } = await moveOrder(d.order_number, 'driver_accepted', { 'extra.delivery.driver': d.driver, 'extra.delivery.searching_again': false });
+            // A new driver after the first gave it back: same status, new driver.
+            if (!changed && order?.status === 'driver_accepted') {
+                await Order.updateOne({ _id: order._id, status: 'driver_accepted' }, { $set: { 'extra.delivery.driver': d.driver, 'extra.delivery.searching_again': false } });
+            }
+            if (changed || order?.status === 'driver_accepted') {
                 await DriverOrder.updateOne(
                     { order_number: order.order_number },
                     { $set: { driver_details: d.driver, status: 'driver_accepted' } },
@@ -406,9 +432,16 @@ export async function applyDeliveryEvent(event) {
             await moveOrder(d.order_number, 'delivered', { 'extra.delivery.delivered_at': event.occurredAt, delivered_at: event.occurredAt ? new Date(event.occurredAt) : new Date() });
             await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'delivered' } });
             break;
+        // The driver gave it back before pickup (or staff took it off them): another driver is being found.
+        case EVENTS.DELIVERY_UNASSIGNED:
+            await Order.updateOne({ order_number: d.order_number, status: 'driver_accepted' }, { $set: { 'extra.delivery.driver': null, 'extra.delivery.searching_again': true } });
+            await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { driver_details: null } });
+            break;
         case EVENTS.DELIVERY_FAILED: {
-            // Refused, nobody there or no such address: the driver brings it back, so it is on sale again.
+            // Refused (the buyer's cancel code), nobody there or no such address: the driver brings it back.
+            // Its stock goes on sale again only when the store takes it back (delivery.returned, its return code).
             const { order } = await moveOrder(d.order_number, 'rto_return', {
+                'extra.delivery.return_otp': d.return_otp || null,
                 'extra.delivery.undelivered': {
                     reason: d.reason,
                     text: UNDELIVERED_REASONS[d.reason] || d.reason || null,
@@ -417,8 +450,18 @@ export async function applyDeliveryEvent(event) {
                     at: new Date(d.at || event.occurredAt || Date.now()),
                 },
             });
-            if (order?.status === 'rto_return') await releaseStock(order); // once, also when an earlier try stopped here
+            // From before return codes (no return_otp): the stock went back at once, as it used to.
+            if (order?.status === 'rto_return' && !d.return_otp) await releaseStock(order);
             await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'rto_return' } });
+            break;
+        }
+        case EVENTS.DELIVERY_RETURNED: {
+            // The store gave the driver its return code: the items are back, so they are on sale again (once).
+            const order = await Order.findOne({ order_number: d.order_number }).lean();
+            if (!order || order.status !== 'rto_return') break;
+            await Order.updateOne({ _id: order._id }, { $set: { 'extra.delivery.returned_at': new Date(d.at || event.occurredAt || Date.now()) }, $unset: { 'extra.delivery.return_otp': '' } });
+            await releaseStock(order);
+            await DriverOrder.updateOne({ order_number: d.order_number }, { $set: { status: 'rto_delivered' } });
             break;
         }
         default:

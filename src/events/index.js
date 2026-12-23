@@ -4,6 +4,7 @@ import { bus } from './bus.js';
 import { startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
+import { applyReturnPickup, applyReturnCancelled } from '../services/orders/returns.js';
 import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
 import { storeReview, storeReviewHold } from './reviewEvents.js';
@@ -30,8 +31,12 @@ export function startEvents() {
             [EVENTS.DELIVERY_PICKED_UP]: applyDeliveryEvent,
             [EVENTS.DELIVERY_DELIVERED]: applyDeliveryEvent,
             [EVENTS.DELIVERY_FAILED]: applyDeliveryEvent,
+            [EVENTS.DELIVERY_UNASSIGNED]: applyDeliveryEvent, // the driver gave it back: a new one is found
+            [EVENTS.DELIVERY_RETURNED]: applyDeliveryEvent,   // back at the store (its return code): stock on sale again
             [EVENTS.ORDER_BUYER_CANCELLED]: applyBuyerCancel,
             [EVENTS.RETURN_REQUESTED]: applyReturnRequest,
+            [EVENTS.RETURN_CANCELLED]: applyReturnCancelled, // the buyer keeps it
+            [EVENTS.RETURN_PICKUP_UPDATED]: applyReturnPickup, // the driver collecting it
             [EVENTS.REFUND_UPDATED]: storeRefund,
         },
     });

@@ -94,7 +94,7 @@ const OrderSchema = new Schema({
     reason: String,
     at: Date,
   },
-  // What the buyer asked to return, and the seller's decision.
+  // What the buyer asked to return, the decision, the pickup and what became of the item (services/orders/returns.js).
   return_request: { type: Schema.Types.Mixed, default: null },
   // @deprecated — only ever points at the FIRST line item of the order.
   // Kept for backward compat with existing reverse-lookups in
@@ -104,5 +104,8 @@ const OrderSchema = new Schema({
   orderCustomer: { type: Schema.Types.ObjectId, ref: 'OrderCustomer' },
 }, { timestamps: true });
 
+// The return scheduler's two questions (services/orders/returns.js runReturns).
+OrderSchema.index({ 'return_request.requested_at': 1 }, { sparse: true });
+OrderSchema.index({ 'return_request.pickup.next_try_at': 1 }, { sparse: true });
 
 export default mongoose.model('Order', OrderSchema);

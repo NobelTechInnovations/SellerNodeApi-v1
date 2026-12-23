@@ -104,7 +104,7 @@ export async function moneySummary(query = {}) {
                     cod: sumIf({ $and: [isLive, { $eq: ['$extra.payment.method', 'cod'] }] }, 1),
                     delivered_value: sumIf(isDelivered, gross),
                     cancelled_value: sumIf(isClosed, gross),
-                    returned_value: sumIf({ $in: ['$status', RETURNED] }, gross),
+                    returned_value: sumIf({ $in: ['$status', RETURNED] }, { $ifNull: ['$return_request.amount', gross] }), // only what came back
                     ...ORDER_MONEY,
                 },
             },

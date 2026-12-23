@@ -1,10 +1,12 @@
+import { returnRequestView } from './returnView.js';
+
 /*
  * What a seller sees of the buyer on an order (16 Dec 2026). Oykloom shares
  * the buyer's details only when the seller needs them:
  *   - a standard order the seller ships itself (accepted, packed, shipped):
  *     name, address, PIN and phone, for the label and the courier;
- *   - a return the seller approved (return_in_process): the same, to arrange
- *     the pickup;
+ *   - a return the seller has to fetch (return_in_process, no Oykloom driver):
+ *     the same, to arrange the pickup;
  *   - anything else, same-day orders included (Oykloom's drivers deliver
  *     them): first name, last initial and PIN.
  * Never the email or the map position. Sellers and buyers talk only in the
@@ -14,7 +16,7 @@ const SHIP_STATUSES = new Set(['processing', 'ready_to_ship', 'shipped']);
 
 export function needsBuyerAddress(order) {
   if (!order) return false;
-  if (order.status === 'return_in_process') return true;
+  if (order.status === 'return_in_process') return order.return_request?.pickup?.by !== 'driver';
   return order.delivery_type === 'standard' && SHIP_STATUSES.has(order.status);
 }
 
@@ -45,5 +47,6 @@ function sellerExtraView(extra) {
 export function sellerOrderView(order) {
   const { customer_email: _email, orderCustomer, ...rest } = order;
   if (rest.extra) rest.extra = sellerExtraView(rest.extra);
+  if (rest.return_request) rest.return_request = returnRequestView(order);
   return { ...rest, orderCustomer: sellerBuyerView(order, orderCustomer && typeof orderCustomer === 'object' ? orderCustomer : null) };
 }

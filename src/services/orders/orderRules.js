@@ -8,6 +8,8 @@ import SellerCharge from '../../models/earn/sellerCharge.js';
 
 /** Statuses before the seller has shipped (packed for same-day, tracking for standard). */
 export const PRE_DISPATCH = ['pending', 'payment_received', 'cod_pending_verification', 'cod_confirmed', 'confirmed', 'processing'];
+/** Before the seller accepted (accept moves an order to processing). */
+export const NOT_ACCEPTED = PRE_DISPATCH.filter((s) => s !== 'processing');
 
 /** product_id → shipping weight in grams (ProductMeta.weight), only known weights. */
 export async function weightsFor(productIds) {

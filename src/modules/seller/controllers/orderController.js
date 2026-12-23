@@ -3,6 +3,12 @@ import OrderProduct from '../../../models/orders/orderProduct.js';
 import { changeOrderStatus } from '../../../events/orderEvents.js';
 import SellerCharge from '../../../models/earn/sellerCharge.js';
 import { sellerOrderView } from '../../../services/orders/buyerDetails.js';
+import { approveReturn, receiveReturn, rejectReturn, settleReturnStock } from '../../../services/orders/returns.js';
+
+/** Orders with nothing left for the seller to do: the list sends only recent ones (#48). */
+const FINISHED = ['delivered', 'cancelled', 'rejected', 'failed', 'returned', 'return_rejected', 'refunded', 'payment_failed'];
+const FINISHED_DAYS = 60;
+const FINISHED_MAX = 1000;
 
 export const getOrdersBySellerId = async (req, res) => {
   try {
@@ -26,11 +32,19 @@ export const getOrdersBySellerId = async (req, res) => {
     if (deliveryType === 'standard') filter.delivery_type = 'standard';
     if (deliveryType === 'same_day') filter.delivery_type = { $ne: 'standard' };
 
-    const [orders, standardCount, totalCount] = await Promise.all([
-      Order.find(filter).sort({ createdAt: -1 }).populate('orderCustomer').lean(),
+    // Pages (#48): every order still open comes in full (there are few, and each needs the seller);
+    // finished ones only from the last ?days= days (default 60, at most 10 years) and at most 1000.
+    const days = Math.min(3650, Math.max(1, Math.round(Number(req.query.days) || FINISHED_DAYS)));
+    const since = new Date(Date.now() - days * 86400000);
+    const finished = { ...filter, status: { $in: FINISHED } };
+    const [open, recent, olderFinished, standardCount, totalCount] = await Promise.all([
+      Order.find({ ...filter, status: { $nin: FINISHED } }).sort({ createdAt: -1 }).populate('orderCustomer').lean(),
+      Order.find({ ...finished, createdAt: { $gte: since } }).sort({ createdAt: -1 }).limit(FINISHED_MAX).populate('orderCustomer').lean(),
+      Order.countDocuments({ ...finished, createdAt: { $lt: since } }),
       Order.countDocuments({ seller_id: sellerId, delivery_type: 'standard' }),
       Order.countDocuments({ seller_id: sellerId }),
     ]);
+    const orders = [...open, ...recent];
 
     const orderIds = orders.map((o) => o._id);
     const [items, charges] = await Promise.all([
@@ -79,6 +93,8 @@ export const getOrdersBySellerId = async (req, res) => {
         standard: standardCount,
         filter: deliveryType || 'all',
       },
+      // Finished orders (delivered, cancelled, returned…) older than this are left out: ask with ?days=3650.
+      window: { days, older_finished: olderFinished, capped: recent.length >= FINISHED_MAX },
     });
   } catch (error) {
     res.status(400).json({ success: false, error: error.message });
@@ -95,9 +111,19 @@ const PROCESS_ACTIONS = {
   cancel: 'cancelled',          // cancel an accepted order: the seller cancellation fee applies
   ship: 'shipped',              // standard only: courier + tracking ID required
   deliver: 'delivered',         // standard only: the courier delivered it
-  approve_return: 'return_in_process',
-  reject_return: 'return_rejected',
-  receive_return: 'returned',   // the returned item reached the seller: the buyer's refund starts
+};
+// Returns (services/orders/returns.js): how the item gets back depends on the order and the reason.
+const APPROVED = {
+  driver: 'Return approved. An Oykloom driver collects it and checks the item.',
+  seller: 'Return approved. Arrange the pickup with the buyer.',
+  none: 'Return approved. There is nothing to collect: the buyer is refunded.',
+};
+const RETURN_ACTIONS = {
+  approve_return: async (order, reason) => { const r = await approveReturn(order, { note: reason }); return { ...r, message: r.ok && APPROVED[(await Order.findById(order._id).lean()).return_request.pickup.by] }; },
+  reject_return: async (order, reason) => ({ ...await rejectReturn(order, { reason }), message: 'Return rejected' }),
+  receive_return: async (order) => ({ ...await receiveReturn(order), message: 'Return received. The buyer will be refunded.' }),
+  restock_return: async (order) => ({ ...await settleReturnStock(order, { restock: true }), message: 'Back on sale.' }),
+  discard_return: async (order) => ({ ...await settleReturnStock(order, { restock: false }), message: 'Saved. It stays off sale.' }),
 };
 
 const MESSAGES = {
@@ -106,9 +132,6 @@ const MESSAGES = {
   cancelled: 'Order cancelled. The cancellation fee is added to your next payout.',
   shipped: 'Order marked shipped. The buyer can see the tracking ID.',
   delivered: 'Order marked delivered',
-  return_in_process: 'Return approved. Arrange the pickup with the buyer.',
-  return_rejected: 'Return rejected',
-  returned: 'Return received. The buyer will be refunded.',
 };
 
 const clean = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -121,8 +144,9 @@ export const processOrder = async (req, res) => {
     const sellerId = req.user._id;
 
     const to = PROCESS_ACTIONS[action];
-    if (!to) {
-      return res.status(400).json({ success: false, error: `order_process must be one of: ${Object.keys(PROCESS_ACTIONS).join(', ')}` });
+    const onReturn = Object.hasOwn(RETURN_ACTIONS, action || '') ? RETURN_ACTIONS[action] : null;
+    if (!to && !onReturn) {
+      return res.status(400).json({ success: false, error: `order_process must be one of: ${[...Object.keys(PROCESS_ACTIONS), ...Object.keys(RETURN_ACTIONS)].join(', ')}` });
     }
 
     // Ownership check baked directly into the query — a seller can only
@@ -136,6 +160,11 @@ export const processOrder = async (req, res) => {
     const set = {};
     if ((action === 'cancel' || action === 'reject' || action === 'reject_return') && !reason) {
       return res.status(400).json({ success: false, error: 'Give a reason; the buyer sees it' });
+    }
+    if (onReturn) {
+      const r = await onReturn(order, reason);
+      if (!r.ok) return res.status(r.status || 409).json({ success: false, error: r.error });
+      return res.status(200).json({ success: true, message: r.message, data: { status: r.status, delivery_type: order.delivery_type || 'same_day', charge: null } });
     }
     if (action === 'ship' || action === 'deliver') {
       if (!standard) {
@@ -155,15 +184,6 @@ export const processOrder = async (req, res) => {
       }
       set.tracking = { courier, tracking_id: trackingId, url: url || null, at: new Date() };
     }
-    if (action === 'approve_return' || action === 'reject_return') {
-      if (order.status !== 'return_requested') {
-        return res.status(409).json({ success: false, error: 'There is no open return request on this order' });
-      }
-      set['return_request.decision'] = action === 'approve_return' ? 'approved' : 'rejected';
-      set['return_request.decided_at'] = new Date();
-      set['return_request.note'] = reason;
-    }
-    if (action === 'receive_return') set['return_request.received_at'] = new Date();
 
     const result = await changeOrderStatus(order, to, { reason, by: 'seller', set });
     if (!result.ok) {

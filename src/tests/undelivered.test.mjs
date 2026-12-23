@@ -12,7 +12,7 @@ const { MongoMemoryServer } = createRequire(new URL('../../../../tests/e2e/packa
 process.env.NODE_ENV = 'test';
 process.env.KAFKA_BROKERS = '127.0.0.1:1';
 
-const { applyDeliveryEvent } = await import('../events/orderEvents.js');
+const { applyDeliveryEvent, applyBuyerCancel } = await import('../events/orderEvents.js');
 const { orderDetail } = await import('../services/admin/orderControl.js');
 const { sellerOrderView } = await import('../services/orders/buyerDetails.js');
 const { default: Order } = await import('../models/orders/order.js');
@@ -85,4 +85,58 @@ test('the shop sees why and when, not the driver\'s note or where the buyer live
     assert.ok(undelivered.at);
     assert.deepEqual(Object.keys(undelivered).sort(), ['at', 'reason', 'text']);
     assert.equal(saved.extra.delivery.undelivered.note, 'Did not order it', 'the record itself is unchanged');
+});
+
+// 22 Dec 2026: with a return code, the stock goes back on sale only when the store takes the items back.
+const failedWithCode = (number) => ({ ...failed(number), data: { ...failed(number).data, return_otp: '482913' } });
+const returned = (number) => ({ type: 'delivery.returned', occurredAt: '2026-12-16T11:00:00Z', data: { order_number: number, driver_id: 'd1', at: '2026-12-16T11:00:00Z' } });
+
+test('with a return code: the stock waits until the store takes it back, then goes on sale once', async () => {
+    const o = await order();
+    await applyDeliveryEvent(failedWithCode(o.number));
+    let saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'rto_return');
+    assert.equal(saved.extra.delivery.return_otp, '482913');
+    assert.deepEqual(await o.stock(o.i), [8, 3], 'not on sale while it is on the way back');
+    assert.equal(sellerOrderView(saved).extra.delivery.return_otp, '482913', 'the shop sees its return code');
+    assert.equal((await orderDetail(o.number)).delivery.return_otp, undefined, 'staff views hide it');
+
+    await applyDeliveryEvent(returned(o.number));
+    await applyDeliveryEvent(returned(o.number));
+    saved = await Order.findById(o._id).lean();
+    assert.deepEqual(await o.stock(o.i), [10, 4]);
+    assert.ok(saved.extra.delivery.returned_at);
+    assert.equal(saved.extra.delivery.return_otp, undefined, 'the code is used up');
+});
+
+test('back at the store does nothing to an order that is not coming back', async () => {
+    const o = await order('out_for_delivery');
+    await applyDeliveryEvent(returned(o.number));
+    assert.equal((await Order.findById(o._id).lean()).status, 'out_for_delivery');
+    assert.deepEqual(await o.stock(o.i), [8, 3]);
+});
+
+test('a driver gives it back: the shop sees "finding a new driver", then the next driver', async () => {
+    const o = await order('driver_accepted');
+    await Order.updateOne({ _id: o._id }, { $set: { 'extra.delivery.driver': { id: 'd1', name: 'Ravi' } } });
+    await applyDeliveryEvent({ type: 'delivery.unassigned', occurredAt: '2026-12-16T09:00:00Z', data: { order_number: o.number, driver_id: 'd1', reason: 'vehicle_problem', by: 'driver' } });
+    let saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'driver_accepted');
+    assert.equal(saved.extra.delivery.driver, null);
+    assert.equal(saved.extra.delivery.searching_again, true);
+
+    await applyDeliveryEvent({ type: 'delivery.assigned', occurredAt: '2026-12-16T09:05:00Z', data: { order_number: o.number, driver: { id: 'd2', name: 'Asha', phone: '9000000002' } } });
+    saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'driver_accepted');
+    assert.equal(saved.extra.delivery.driver.name, 'Asha');
+    assert.equal(saved.extra.delivery.searching_again, false);
+});
+
+test('the buyer cancelled just as the driver picked it up: staff see it, the order stays on its way', async () => {
+    const o = await order('out_for_delivery');
+    await applyBuyerCancel({ type: 'order.buyer_cancelled', occurredAt: '2026-12-16T09:00:00Z', data: { order_number: o.number, reason: 'changed_mind' } });
+    const saved = await Order.findById(o._id).lean();
+    assert.equal(saved.status, 'out_for_delivery');
+    assert.ok(saved.extra.delivery.buyer_cancel_late.at);
+    assert.ok((await orderDetail(o.number)).delivery.buyer_cancel_late, 'shown in Admin ▸ Orders');
 });

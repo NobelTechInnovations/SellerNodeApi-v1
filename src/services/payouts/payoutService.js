@@ -7,7 +7,8 @@ import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
 import AdClick from '../../models/ads/adClick.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
 import User from '../../models/users/user.js';
-import { getPolicy, gstOn, sumGst, withholdingFor, payoutHoldDaysFor } from '@oykloom/events';
+import { getPolicy, gstOn, sumGst, withholdingFor, payoutHoldDaysFor, returnPickupFeeFor } from '@oykloom/events';
+import { returnedLines } from './returnedLines.js';
 import { sellerGstPlace } from '../orders/orderRules.js';
 
 // A sale is paid once delivered and the hold (15 days) has passed; a return
@@ -46,7 +47,9 @@ const deliveredAt = (order) => new Date(order.delivered_at || order.updatedAt ||
  *     fees (commission, platform fee, delivery fee and GST on them);
  *   - a returned line is settled once: if an earlier payout paid it, what was
  *     paid is taken back except the commission and platform fee (refunded to
- *     the seller); the delivery fee stays, and the return pickup fee applies;
+ *     the seller); the delivery fee stays, and the return pickup fee applies
+ *     (none when nothing was collected). Only what came back counts: the units
+ *     or lines the buyer kept are paid like any sale;
  *   - late-dispatch and cancellation charges not billed yet are deducted,
  *     oldest first, as far as this payout covers them (like ads);
  *   - charged sponsored-listing clicks not billed yet are deducted as ads_cost,
@@ -92,14 +95,15 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
         // Same-day orders wait sameDayPayoutHoldDays (3), the rest payoutHoldDays (15).
         const holdMsOf = (order) => payoutHoldDaysFor(order.delivery_type || 'same_day', policy) * 86400e3;
         const now = Date.now();
-        const returnFee = Number(policy.returnPickupFee) || 0;
 
-        const lines = await OrderProduct.find({ sellerId: sid, _id: { $nin: [...settledReturns] } }).lean();
+        const lines = await OrderProduct.find({ sellerId: sid }).lean();
         const orders = await Order.find(
             { _id: { $in: [...new Set(lines.map((l) => String(l.order_id)).filter((x) => mongoose.isValidObjectId(x)))] } },
-            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1, delivered_at: 1, delivery_type: 1 },
+            { status: 1, order_number: 1, createdAt: 1, updatedAt: 1, delivered_at: 1, delivery_type: 1, return_request: 1 },
         ).lean();
         const orderOf = new Map(orders.map((o) => [String(o._id), o]));
+        const linesOf = Map.groupBy(lines, (l) => String(l.order_id));
+        const backOf = new Map(orders.filter((o) => RETURNED.includes(o.status)).map((o) => [String(o._id), returnedLines(linesOf.get(String(o._id)) || [], o.return_request)]));
 
         let orderAmount = 0;
         const feeTotals = { commission: 0, platform_fee: 0, delivery_fee: 0, gst: 0, fees: 0 };
@@ -116,26 +120,34 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             const id = String(line._id);
             const order = orderOf.get(String(line.order_id));
             if (!order) continue;
-            const amount = money(line.total);
+            const came = backOf.get(String(order._id))?.get(id)?.share || 0; // the part of this line that came back
+            const part = (v, share) => (share === 1 ? money(v) : round2(money(v) * share));
             // OrderProduct.productId is the product's business key; the payout line wants the Product _id
             const productRef = mongoose.isValidObjectId(line.productId) ? line.productId : undefined;
 
-            const f = feesOf(line);
+            const whole = feesOf(line);
             const due = deliveredAt(order).getTime() + holdMsOf(order) <= now;
-            if (PAYABLE.includes(order.status) && !paidLines.has(id) && due) {
+            if ((PAYABLE.includes(order.status) || backOf.has(String(order._id))) && came < 1 && !paidLines.has(id) && due) {
+                const kept = 1 - came;
+                const amount = part(line.total, kept);
+                const f = Object.fromEntries(Object.entries(whole).map(([k, v]) => [k, part(v, kept)]));
                 orderAmount += amount;
                 grossSales += amount;
-                netTaxableSales += Math.max(0, amount - money(line.tax));
+                netTaxableSales += Math.max(0, amount - part(line.tax, kept));
                 for (const k of Object.keys(feeTotals)) feeTotals[k] = round2(feeTotals[k] + f[k]);
                 gstParts.push(splitOf(f, place.intra));
-                shipping += money(line.shipping);
+                shipping += part(line.shipping, kept);
                 sales += 1;
                 entries.push({
                     order_id: order._id, product_id: productRef, order_product_id: line._id, amount,
                     fees: f, net: round2(amount - f.fees),
                     status: order.status, delivery_date: deliveredAt(order), is_return: false,
                 });
-            } else if (RETURNED.includes(order.status)) {
+            }
+            if (came > 0 && !settledReturns.has(id)) {
+                const amount = part(line.total, came);
+                const f = Object.fromEntries(Object.entries(whole).map(([k, v]) => [k, part(v, came)]));
+                const returnFee = returnPickupFeeFor(order.return_request || {}, policy);
                 // On a return the seller keeps nothing of the sale and gets
                 // Oykloom's fees (commission, platform fee, their GST) back.
                 // Orders from before 9 Dec 2026 also charged the seller for
@@ -146,7 +158,7 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                 const takeBack = round2((paidLines.has(id) ? amount - f.fees : 0) + Math.min(keptFees, f.fees));
                 orderAmount -= takeBack;
                 // A sale paid earlier and now returned comes off this payout's TCS base.
-                if (paidLines.has(id)) netTaxableSales -= Math.max(0, amount - money(line.tax));
+                if (paidLines.has(id)) netTaxableSales -= Math.max(0, amount - part(line.tax, came));
                 returnFees += returnFee;
                 returns += 1;
                 entries.push({

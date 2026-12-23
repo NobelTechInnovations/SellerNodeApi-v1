@@ -120,7 +120,7 @@ export function orderJson(o, po, mine, customer) {
         return: returned ? {
             status: returned,
             items: Array.isArray(o.return_request?.items)
-                ? o.return_request.items.map((i) => ({ seller_sku: mine.find((m) => m.line.sku === i.sku || m.line.productId === i.productId)?.seller_sku || null, quantity: i.qty || i.quantity || 0 })).filter((i) => i.seller_sku)
+                ? o.return_request.items.map((i) => ({ seller_sku: mine.find((m) => (i.sku && m.line.sku === i.sku) || m.line.productId === (i.product_id || i.productId))?.seller_sku || null, quantity: i.qty || i.quantity || 0 })).filter((i) => i.seller_sku)
                 : mine.map((m) => ({ seller_sku: m.seller_sku, quantity: m.line.qty || 0 })),
         } : null,
         seller_url: sellerUrl(o),

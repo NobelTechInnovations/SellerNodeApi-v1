@@ -1,7 +1,7 @@
 import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
-    businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings, savePromoCards,
-    saveShopOffers, saveBanners, savePages,
+    businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings, savePromoCards, saveOyklaneAds,
+    saveShopOffers, saveBanners, savePages, returnSettingsView, saveReturnSettings, notifySettingsView, saveNotifySettings,
 } from '../../../services/settings/platformSettings.js';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
 import { media } from '../../../utils/s3Service.js';
@@ -57,9 +57,28 @@ export const putReview = async (req, res) => {
     } catch (err) { return fail(res, err, 'putReview'); }
 };
 
+// Settings ▸ Returns and Admin ▸ Notifications.
+export const getReturns = async (req, res) => {
+    try { return res.json({ success: true, data: await returnSettingsView() }); } catch (err) { return fail(res, err, 'getReturns'); }
+};
+export const putReturns = async (req, res) => {
+    try { return res.json({ success: true, message: 'Saved. Returns approved from now on use it.', data: await saveReturnSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putReturns'); }
+};
+export const getNotify = async (req, res) => {
+    try { return res.json({ success: true, data: await notifySettingsView() }); } catch (err) { return fail(res, err, 'getNotify'); }
+};
+export const putNotify = async (req, res) => {
+    try { return res.json({ success: true, message: 'Saved. It counts within a minute.', data: await saveNotifySettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putNotify'); }
+};
+
 // Settings ▸ Promo cards: only the super admin (the route checks it).
 export const putPromos = async (req, res) => {
     try { return res.json({ success: true, message: 'Promo cards saved. Phones show them within a few minutes.', data: await savePromoCards(req.body?.promos, staffId(req)) }); } catch (err) { return fail(res, err, 'putPromos'); }
+};
+
+// Settings ▸ Oyklane Ads: only the super admin (the route checks it).
+export const putOyklaneAds = async (req, res) => {
+    try { return res.json({ success: true, message: 'Oyklane Ads codes saved. The shop and phones use them within a few minutes.', data: await saveOyklaneAds(req.body?.oyklane, staffId(req)) }); } catch (err) { return fail(res, err, 'putOyklaneAds'); }
 };
 
 // Admin ▸ Offers (Oykloom pays the discount), Settings ▸ App ▸ Banners and Settings ▸ Pages.

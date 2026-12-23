@@ -15,11 +15,14 @@ import settingsRoutes from './routes/settingsRoutes.js';
 import complaintRoutes from './routes/complaintRoutes.js';
 import supportChatRoutes from './routes/supportChatRoutes.js';
 import refundRoutes from './routes/refundRoutes.js';
+import returnRoutes from './routes/returnRoutes.js';
 import payoutRoutes from './routes/payoutRoutes.js';
 import reviewRoutes from './routes/reviewRoutes.js';
 import { sharedCatalogRoutes, shopRoutes } from './routes/sharedCatalogRoutes.js';
 import adminAuth from '../../middleware/adminAuth.js';
 import { getOverview } from './controllers/overviewController.js';
+import { notices } from '../../services/shopNotices.js';
+import { sendSuccess, sendError } from '../../utils/responseHandler.js';
 import { getMoneySummary, getMoneyBySeller } from './controllers/controlController.js';
 import { requireAdminRole } from '../../middleware/adminAuth.js';
 import { productRoutes, customerRoutes } from './routes/catalogRoutes.js';
@@ -43,10 +46,15 @@ router.use('/complaints', complaintRoutes);
 router.use('/support-chats', supportChatRoutes);
 router.use('/payouts', payoutRoutes);
 router.use('/refunds', refundRoutes);
+router.use('/returns', returnRoutes);
 router.use('/reviews', reviewRoutes);
 router.use('/shared-catalog', sharedCatalogRoutes);
 router.use('/shops', shopRoutes);
 router.get('/overview', adminAuth, getOverview);
+// Admin ▸ Notifications: how many messages went to shops by themselves.
+router.get('/auto-messages', adminAuth, async (req, res) => {
+    try { return sendSuccess(res, 'OK', await notices.stats({ days: Math.min(120, Math.max(1, Number(req.query.days) || 30)) })); } catch (err) { return sendError(res, 'Could not load it. Try again.', err.message, 500); }
+});
 // Admin ▸ Money (owners, admins and managers; support staff do not see money).
 const moneyStaff = requireAdminRole('super_admin', 'admin', 'manager');
 router.get('/reports/money', adminAuth, moneyStaff, getMoneySummary);

@@ -12,6 +12,7 @@ import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 import { changeOrderStatus } from '../../events/orderEvents.js';
 import { ReportError } from './moneyReport.js';
+import { returnRequestView } from '../orders/returnView.js';
 
 /*
  * Admin ▸ Orders (one order in full, staff cancellation) and Admin ▸ Sellers
@@ -45,7 +46,7 @@ export async function orderDetail(idOrNumber) {
         SellerPayment.findOne({ 'orders.order_id': o._id }).select('payout_status payment_date net_amount transaction_id').lean(),
     ]);
     const delivery = o.extra?.delivery ? { ...o.extra.delivery } : null;
-    if (delivery) { delete delivery.store_otp; delete delivery.delivery_otp; }
+    if (delivery) { delete delivery.store_otp; delete delivery.delivery_otp; delete delivery.return_otp; }
 
     const timeline = [
         { at: o.createdAt, label: 'Placed' },
@@ -53,7 +54,7 @@ export async function orderDetail(idOrNumber) {
         o.tracking?.at && { at: o.tracking.at, label: `Tracking added${o.tracking.courier ? ` (${o.tracking.courier})` : ''}` },
         o.delivered_at && { at: o.delivered_at, label: 'Delivered' },
         delivery?.undelivered && { at: delivery.undelivered.at, label: `Not delivered: ${String(delivery.undelivered.text || '').replace(/^The/, 'the')}` },
-        o.return_request?.requested_at && { at: o.return_request.requested_at, label: 'Return requested' },
+        ...(o.return_request?.log?.length ? o.return_request.log.map((l) => ({ at: l.at, label: `Return: ${l.text}` })) : [o.return_request?.requested_at && { at: o.return_request.requested_at, label: 'Return requested' }]),
         o.cancellation?.at && { at: o.cancellation.at, label: `${o.status === 'rejected' ? 'Rejected' : 'Cancelled'} by ${o.cancellation.by || 'unknown'}` },
         ...charges.map((c) => ({ at: c.createdAt, label: `Charge: ${c.kind.replace(/_/g, ' ')} ₹${round2(c.total)}` })),
     ].filter(Boolean).sort((a, b) => new Date(a.at) - new Date(b.at));
@@ -98,7 +99,7 @@ export async function orderDetail(idOrNumber) {
         tracking: o.tracking?.tracking_id ? o.tracking : null,
         cancellation: o.cancellation?.at ? o.cancellation : null,
         reject_reason: o.extra?.reject_reason || null,
-        return_request: o.return_request || null,
+        return_request: returnRequestView(o, { staff: true }),
         stock: { reserved: Boolean(o.stock?.reserved), released_at: o.stock?.released_at || null },
         charges: charges.map((c) => ({ kind: c.kind, amount: c.amount, gst: c.gst, total: c.total, reason: c.reason || null, at: c.createdAt, billed: Boolean(c.billed_payment_id) })),
         payout: payment ? { status: payment.payout_status, date: payment.payment_date, net: payment.net_amount, reference: payment.transaction_id || null } : null,

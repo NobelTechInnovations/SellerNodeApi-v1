@@ -95,3 +95,34 @@ test('admins and super admins manage offers, banners and pages', () => {
         assert.deepEqual(['super_admin', 'admin', 'manager', 'support'].map((r) => allowed(p, m, r)), [true, true, false, false], p);
     }
 });
+
+// 20 Dec 2026: Settings ▸ Oyklane Ads (one ad unit code per space), kept apart like the promo cards.
+test('the super admin saves the Oyklane Ads codes; the other parts keep theirs, and the shop is told', async () => {
+    const before2 = (await settings.appSettingsView()).values;
+    assert.deepEqual(before2.oyklane, { site_key: '', units: {} });
+    const saved = await settings.saveOyklaneAds({ site_key: 'PUB-AB12CD34', units: { web_home: 'UNIT-AAAA1111', app_home: 'UNIT-BBBB2222' } });
+    assert.deepEqual(saved.values.oyklane, { site_key: 'PUB-AB12CD34', units: { web_home: 'UNIT-AAAA1111', app_home: 'UNIT-BBBB2222' } });
+    assert.equal(saved.values.promos.length, before2.promos.length, 'promo cards kept');
+    assert.ok(Object.keys(saved.oyklane_spaces).includes('app_categories'));
+
+    // An admin's App page (which doesn't send the codes) and the promo cards page keep them.
+    const { oyklane: _left, ...appBody } = saved.values;
+    assert.equal((await settings.saveAppSettings(appBody)).values.oyklane.units.web_home, 'UNIT-AAAA1111');
+    assert.equal((await settings.savePromoCards([card])).values.oyklane.site_key, 'PUB-AB12CD34');
+
+    const told = (await mongoose.connection.db.collection('outbox_events').find({ type: 'settings.updated' }).toArray()).map((d) => JSON.parse(d.payload).data);
+    assert.equal(told.at(-1).values.oyklane.units.app_home, 'UNIT-BBBB2222');
+
+    await assert.rejects(settings.saveOyklaneAds({ units: { web_home: 'PUB-AB12CD34' } }), /UNIT-/);
+    assert.deepEqual((await settings.saveOyklaneAds({})).values.oyklane, { site_key: '', units: {} }, 'emptied = off again');
+});
+
+test('only the super admin can change the Oyklane Ads codes', () => {
+    const layer = routes.stack.find((l) => l.route?.path === '/oyklane-ads' && l.route.methods.put);
+    const allowed = (role) => {
+        let ok = false;
+        layer.route.stack[1].handle({ admin: { role } }, { status() { return this; }, json() { return this; } }, () => { ok = true; });
+        return ok;
+    };
+    assert.deepEqual(['super_admin', 'admin', 'manager'].map(allowed), [true, false, false]);
+});

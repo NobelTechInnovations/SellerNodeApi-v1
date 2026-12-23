@@ -4,7 +4,8 @@ import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
 import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
 import {
     getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview,
-    putPromos, postPromoImage, putOffers, putBanners, putPages, postBannerImage,
+    putPromos, postPromoImage, putOyklaneAds, putOffers, putBanners, putPages, postBannerImage,
+    getReturns, putReturns, getNotify, putNotify,
 } from '../controllers/platformSettingsController.js';
 
 // Settings ▸ AI. Every staff role can see it; only owners and admins change or test it.
@@ -32,6 +33,9 @@ const onePicture = (req, res, next) => picture(req, res, (err) => (err ? res.sta
 router.put('/promos', adminAuth, requireAdminRole('super_admin'), putPromos);
 router.post('/promos/image', adminAuth, requireAdminRole('super_admin'), onePicture, postPromoImage);
 
+// Settings ▸ Oyklane Ads (site key and ad unit codes from AdSpace; read with the App section): the super admin only.
+router.put('/oyklane-ads', adminAuth, requireAdminRole('super_admin'), putOyklaneAds);
+
 // Admin ▸ Offers: Oykloom's own offers (Oykloom pays the discount; limits in Settings ▸ Fees).
 router.put('/offers', adminAuth, requireAdminRole('super_admin', 'admin'), putOffers);
 // Settings ▸ App ▸ Banners (home, categories and offers pages) and their pictures.
@@ -39,6 +43,12 @@ router.put('/banners', adminAuth, requireAdminRole('super_admin', 'admin'), putB
 router.post('/banners/image', adminAuth, requireAdminRole('super_admin', 'admin'), onePicture, postBannerImage);
 // Settings ▸ Pages: the app's FAQs and "Follow us" links.
 router.put('/pages', adminAuth, requireAdminRole('super_admin', 'admin'), putPages);
+
+// Settings ▸ Returns (pickup by a driver, what is photographed and checked) and Admin ▸ Notifications (what goes where, automatic messages).
+router.get('/returns', adminAuth, getReturns);
+router.put('/returns', adminAuth, requireAdminRole('super_admin', 'admin'), putReturns);
+router.get('/notify', adminAuth, getNotify);
+router.put('/notify', adminAuth, requireAdminRole('super_admin', 'admin'), putNotify);
 
 // Settings ▸ Review (approve sellers and publish products automatically, review time).
 router.get('/review', adminAuth, getReview);

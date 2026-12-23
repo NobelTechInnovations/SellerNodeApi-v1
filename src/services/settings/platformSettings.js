@@ -22,14 +22,18 @@ import {
     mergeAppSettings,
     PROMO_PLACES,
     PROMOS_PER_PLACE,
+    OYKLANE_SPACES,
     BANNER_SLOTS,
     LINK_KINDS,
     SOCIAL_KEYS,
     DEFAULT_FAQS,
     offerTag,
-    validateAppSettings, sendZohoEmail } from '@oykloom/events';
+    validateAppSettings, sendZohoEmail,
+    RETURN_REASONS, FAULT_REASONS, RETURN_DEFAULTS, returnSettings, validateReturnSettings,
+    notifyCatalogue, notifySettings, validateNotifySettings } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
+import { testFirebaseKey } from '@oykloom/events/fcm';
 import { bus } from '../../events/bus.js';
 import Category from '../../models/products/category.js';
 import { sendEmail } from '../messaging/email.js';
@@ -64,6 +68,7 @@ export function startSettings({ logger = console } = {}) {
         logger.log?.('[settings] fees and keys loaded from platform_settings');
         // A key saved before the other services could read it goes out once now.
         aiSetup().then(shareAiKey).catch((err) => logger.warn?.('[settings] AI key not shared:', err.message));
+        sendSavedSettings().catch((err) => logger.warn?.('[settings] saved settings not sent again:', err.message));
     };
     if (mongoose.connection.readyState === 1) go();
     else mongoose.connection.once('connected', go);
@@ -73,6 +78,19 @@ const collection = () => mongoose.connection.db.collection('platform_settings');
 
 async function publish(section, payload, version) {
     await bus.publish(EVENTS.SETTINGS_UPDATED, section, { section, ...payload, version });
+}
+
+/**
+ * Everything staff saved, sent once more at every start with its own version: services that have it
+ * ignore it. Kafka keeps a week, so a service that is new or lost its copy (the notification service
+ * keeps the Firebase key in Redis only) gets the settings again without staff saving them again.
+ */
+export async function sendSavedSettings() {
+    const docs = await collection().find({ _id: { $in: ['fees', 'integrations', 'business', 'app', 'returns', 'notify'] } }).toArray();
+    for (const d of docs) {
+        if (d.version) await publish(d._id, d._id === 'integrations' ? { sealed: d.sealed || {} } : { values: d.values || {} }, d.version);
+    }
+    return docs.length;
 }
 
 // ─────────────────────────────── fees
@@ -137,6 +155,35 @@ export async function saveBusinessSettings(input = {}, staffId = null) {
     return businessSettingsView();
 }
 
+// ─────────────────────────────── returns and notifications (packages/events returns.js, notify.js)
+
+const stamp = async (section) => {
+    const doc = await collection().findOne({ _id: section });
+    return { updated_at: doc?.updated_at || null, updated_by: doc?.updated_by || null };
+};
+/** These pages send everything they show, so what is saved replaces what was there. */
+async function saveWhole(section, { values, errors }, staffId) {
+    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+    const version = Date.now();
+    await syncer().save(section, values, version);
+    await collection().updateOne({ _id: section }, { $set: { updated_by: staffId ? String(staffId) : null } });
+    await publish(section, { values }, version);
+}
+
+/** Settings ▸ Returns: who collects, how often, and what the driver photographs and checks. */
+export const returnSettingsView = async () => ({ values: returnSettings(), defaults: RETURN_DEFAULTS, reasons: RETURN_REASONS, fault_reasons: FAULT_REASONS, ...await stamp('returns') });
+export async function saveReturnSettings(input = {}, staffId = null) {
+    await saveWhole('returns', validateReturnSettings(input), staffId);
+    return returnSettingsView();
+}
+
+/** Admin ▸ Notifications: what goes where, and the automatic messages. */
+export const notifySettingsView = async () => ({ values: notifySettings(), ...notifyCatalogue(), ...await stamp('notify') });
+export async function saveNotifySettings(input = {}, staffId = null) {
+    await saveWhole('notify', validateNotifySettings(input), staffId);
+    return notifySettingsView();
+}
+
 // ─────────────────────────────── buyer app home (Settings ▸ App)
 
 /**
@@ -179,6 +226,7 @@ export async function appSettingsView() {
         categories: await categoryChoices(),
         promo_places: PROMO_PLACES,
         promos_per_place: PROMOS_PER_PLACE,
+        oyklane_spaces: OYKLANE_SPACES,
         banner_slots: BANNER_SLOTS,
         link_kinds: LINK_KINDS,
         social_keys: SOCIAL_KEYS,
@@ -191,18 +239,19 @@ export async function appSettingsView() {
 }
 
 // The parts of the App section staff save from their own pages: the App page keeps the others as stored.
-const OWN_PARTS = ['promos', 'offers', 'banners', 'pages'];
+const OWN_PARTS = ['promos', 'offers', 'banners', 'pages', 'oyklane'];
+const OBJECT_PARTS = ['pages', 'oyklane']; // the others are lists
 
 /**
  * Saves the App section. `input` is the App page (service tabs, category tabs, colours);
- * promo cards (super admin), offers, banners and pages come from their own pages
- * (`parts`), else the stored ones are kept.
+ * promo cards and the Oyklane Ads codes (super admin), offers, banners and pages come
+ * from their own pages (`parts`), else the stored ones are kept.
  */
 export async function saveAppSettings(input = {}, staffId = null, parts = {}) {
     const categories = await categoryChoices();
     const stored = (await collection().findOne({ _id: 'app' }))?.values || {};
     const body = { ...(input && typeof input === 'object' ? input : {}) };
-    for (const k of OWN_PARTS) body[k] = parts[k] ?? stored[k] ?? (k === 'pages' ? undefined : []);
+    for (const k of OWN_PARTS) body[k] = parts[k] ?? stored[k] ?? (OBJECT_PARTS.includes(k) ? undefined : []);
     // A banner that opened an offer staff removed opens nothing now.
     if (parts.offers) {
         const ids = new Set(parts.offers.map((o) => String(o?.id || '').toLowerCase()));
@@ -243,6 +292,9 @@ export async function savePromoCards(cards = [], staffId = null) {
     return saveAppSettings(null, staffId, { promos: Array.isArray(cards) ? cards : [] });
 }
 
+/** Settings ▸ Oyklane Ads (super admin): the site key and one ad unit code per space; empty = off. */
+export const saveOyklaneAds = (input = {}, staffId = null) => saveAppSettings(null, staffId, { oyklane: input && typeof input === 'object' ? input : {} });
+
 // ─────────────────────────────── keys (integrations)
 
 async function sealedNow() {
@@ -257,7 +309,7 @@ export async function integrationsView() {
         return {
             id,
             label: def.label,
-            fields: Object.entries(def.fields).map(([key, f]) => ({ key, label: f.label, secret: Boolean(f.secret), required: Boolean(f.required), options: f.options || null, default: f.default ?? null })),
+            fields: Object.entries(def.fields).map(([key, f]) => ({ key, label: f.label, secret: Boolean(f.secret), required: Boolean(f.required), options: f.options || null, default: f.default ?? null, ...(f.json ? { json: true } : {}) })),
             configured: Boolean(values),
             // a key is stored but SETTINGS_SECRET changed: staff must enter it again
             unreadable: Boolean(sealed[id] && !values),
@@ -351,6 +403,7 @@ export async function testIntegration(section, { to } = {}) {
     }
     if (section === 'google_maps') return testGoogleKey(values.api_key);
     if (section === 'google_signin') return testGoogleSignIn(values);
+    if (section === 'firebase') return testFirebaseKey(values);
     return { ok: true, detail: 'Saved. Place a small test order with online payment to check PayU.' };
 }
 
