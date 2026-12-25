@@ -156,15 +156,23 @@ export async function listBrands({ q = '', kind = 'all', page = 1, limit = 50 } 
     };
 }
 
-/** key → { shared_items, listings }: products by brand, however the brand was typed. */
+/** key → { shared_items, listings, waiting }: products by brand, however the brand was typed; waiting = listings held for this brand. */
 async function usage(rows) {
-    const out = new Map(rows.map((b) => [b.key, { shared_items: 0, listings: 0 }]));
+    const out = new Map(rows.map((b) => [b.key, { shared_items: 0, listings: 0, waiting: 0 }]));
     if (!rows.length) return out;
     const own = new Map(rows.flatMap((b) => [b.key, ...(b.aliases || [])].map((k) => [k, b.key])));
-    const groups = await Product.aggregate([
-        { $match: { deleted_at: null, brand: { $nin: [null, ''] } } },
-        { $group: { _id: { brand: '$brand', shared: { $eq: ['$catalog', 'shared'] } }, n: { $sum: 1 } } },
+    const [groups, held] = await Promise.all([
+        Product.aggregate([
+            { $match: { deleted_at: null, brand: { $nin: [null, ''] } } },
+            { $group: { _id: { brand: '$brand', shared: { $eq: ['$catalog', 'shared'] } }, n: { $sum: 1 } } },
+        ]),
+        ListingCheck.distinct('product_id', { hold: 'brand' }),
     ]);
+    const waiting = held.length ? await Product.find({ product_id: { $in: held }, deleted_at: null }, { brand: 1 }).lean() : [];
+    for (const p of waiting) {
+        const key = own.get(brandKey(p.brand));
+        if (key) out.get(key).waiting += 1;
+    }
     for (const g of groups) {
         const key = own.get(brandKey(g._id.brand));
         if (key) out.get(key)[g._id.shared ? 'shared_items' : 'listings'] += g.n;

@@ -237,7 +237,7 @@ test('staff see the brands to decide first, decide one, and the listings held fo
     const r = await list({ brand: { name: 'Balaji Wafers', ...maker }, no_brand: false });
     assert.equal(r.data.status, 'in-review');
     const todo = (await call(staff, 'GET', '/brands?kind=undecided')).data;
-    assert.deepEqual(todo.brands.map((b) => [b.name, b.kind, b.listings]), [['Balaji Wafers', 'undecided', 1]]);
+    assert.deepEqual(todo.brands.map((b) => [b.name, b.kind, b.listings, b.waiting]), [['Balaji Wafers', 'undecided', 1, 1]], 'one listing waits for this brand');
     assert.deepEqual(todo.counts, { open: 1, authorised: 1, undecided: 1, papers: 0 });
     assert.equal((await call(support, 'PATCH', '/brands/balajiwafers', { kind: 'open' })).status, 403);
     const bad = await call(staff, 'PATCH', '/brands/balajiwafers', { kind: 'maybe' });
@@ -247,6 +247,8 @@ test('staff see the brands to decide first, decide one, and the listings held fo
     assert.equal(String((await Brand.findOne({ key: 'balajiwafers' }).lean()).decided_by).length, 24, 'who decided is kept');
     await review.reviewDue({ logger: quiet });
     assert.equal((await stored(r.id)).product.status, 'published');
+    const [balaji] = (await call(staff, 'GET', '/brands?q=balaji')).data.brands;
+    assert.deepEqual([balaji.listings, balaji.waiting], [1, 0], 'nothing waits any more');
 });
 
 test('a brand’s own maker, without a file: staff allow that seller for it and its listings go on', async () => {
