@@ -13,6 +13,7 @@ import SellerBusinessDetails from '../models/users/sellerBusinessDetails.js';
 import ServiceableZone from '../models/admin/ServiceableZone.js';
 import User from '../models/users/user.js';
 import { feeSnapshot, slaFor, recordCharge, sellerGstPlace } from '../services/orders/orderRules.js';
+import { dropOrderCounts } from '../services/admin/orderCounts.js';
 
 /**
  * The seller side of the order lifecycle.
@@ -267,6 +268,7 @@ export async function changeOrderStatus(order, to, { reason = null, by = 'seller
     if (to === 'delivered') fields.delivered_at = now;
     const res = await Order.updateOne({ _id: order._id, status: from }, { $set: { status: to, ...fields }, ...(push ? { $push: push } : {}) });
     if (res.modifiedCount !== 1) return { ok: false, error: 'Order was changed by someone else, refresh and try again' };
+    await dropOrderCounts();
     order.status = to;
     for (const [k, v] of Object.entries(fields)) if (!k.includes('.')) order[k] = v;
     // The charge first (money), then the stock goes back.

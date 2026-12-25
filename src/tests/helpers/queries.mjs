@@ -1,14 +1,6 @@
-/** How often some code asks the database (reads and writes made through mongoose). */
+/** How often some code asks the database: connect with watched(uri), then countQueries(run) → { result, count, touched(collection) }. */
 import mongoose from 'mongoose';
+import { countQueries as count } from '../../../../../tests/e2e/queries.mjs';
 
-/** run() → { result, count, touched(collection) } */
-export async function countQueries(run) {
-    const asked = [];
-    mongoose.set('debug', (collection) => { asked.push(collection); });
-    try {
-        const result = await run();
-        return { result, count: asked.length, touched: (name) => asked.filter((c) => c === name).length };
-    } finally {
-        mongoose.set('debug', false);
-    }
-}
+export { watched } from '../../../../../tests/e2e/queries.mjs';
+export const countQueries = (run) => count(mongoose.connection.getClient(), run);

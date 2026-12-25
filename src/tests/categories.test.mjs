@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import mongoose from 'mongoose';
-import { countQueries } from './helpers/queries.mjs';
+import { countQueries, watched } from './helpers/queries.mjs';
 
 const { MongoMemoryServer } = createRequire(new URL('../../../../tests/e2e/package.json', import.meta.url))('mongodb-memory-server');
 
@@ -18,7 +18,7 @@ const app = await import('../modules/admin/controllers/mobileController.js');
 let mongod; const id = {};
 before(async () => {
     mongod = await MongoMemoryServer.create();
-    await mongoose.connect(mongod.getUri('categories'));
+    await mongoose.connect(watched(mongod.getUri('categories')));
     const put = async (name, parent = null) => { id[name] = (await Category.collection.insertOne({ name, slug: name, parent: parent && id[parent], status: 'active', sort_order: 0, createdAt: new Date() })).insertedId; };
     for (const top of ['food', 'home', 'toys']) await put(top);
     for (let i = 0; i < 12; i += 1) await put(`food-${i}`, 'food');
