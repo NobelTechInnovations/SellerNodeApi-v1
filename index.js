@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { ensureTtlIndex, behaviorRetentionDays, webOrigins } from '@oykloom/events';
+import { ensureTtlIndex, behaviorRetentionDays, corsOptions } from '@oykloom/events';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -27,7 +27,7 @@ import { startSettings } from './src/services/settings/platformSettings.js';
 const SERVICE = 'seller-service';
 const app = express();
 
-app.use(cors({ origin: webOrigins() })); // only Oykloom's own sites (CORS_ORIGINS)
+app.use(cors(corsOptions())); // only Oykloom's own sites (CORS_ORIGINS)
 
 const upload = multer({
     storage: multer.memoryStorage(),
