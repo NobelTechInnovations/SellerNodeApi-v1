@@ -108,19 +108,22 @@ async function barcodeFree(barcode, exceptProductId = null) {
     if (clash) throw new ShopError(`Another item already has barcode ${barcode} (${clash.product_id})`, 409, 'barcode');
 }
 
+/** Creates a shared card (addSharedCard). → the card */
+export async function createSharedCard(body, options) {
+    return (await sharedCards({ ids: [await addSharedCard(body, options)] }))[0];
+}
+
 /**
- * Creates a shared card. status: 'published' (staff) or 'in-review' (a
- * shop's suggestion, published later by staff). → the card
+ * Writes a new card. status: 'published' (staff), 'draft', or 'in-review' (a shop's
+ * suggestion, published later by staff). stamp: more fields for the product, made from
+ * what is written (scripts/seedSharedCatalog.js). → its product_id
  */
-export async function createSharedCard(body, { status = 'published', requestedBy = null } = {}) {
+export async function addSharedCard(body, { status = 'published', requestedBy = null, stamp = null } = {}) {
     const input = await cardInput(body);
     const said = await brandForSharedCard(input, { suggestion: status !== 'published', title: input.title });
     await barcodeFree(input.barcode);
     const slug = await uniqueSlug(`${input.title} ${input.pack_size}`);
-    const product = await Product.create({
-        catalog: 'shared',
-        type: 'simple',
-        condition: 'new',
+    const fields = {
         status,
         brand: said.brand,
         no_brand: said.no_brand,
@@ -129,6 +132,13 @@ export async function createSharedCard(body, { status = 'published', requestedBy
         pack_size: input.pack_size,
         loose: input.loose || undefined,
         starter: input.starter || undefined,
+    };
+    const product = await Product.create({
+        catalog: 'shared',
+        type: 'simple',
+        condition: 'new',
+        ...fields,
+        ...stamp?.({ title: input.title, ...fields }),
         mrp_source: input.mrp ? text(body.mrp_source, 300) || (requestedBy ? 'Typed by a shop from its pack' : 'Typed by staff') : undefined,
         slug,
         slug_hash: crypto.createHash('md5').update(slug + Date.now() + crypto.randomBytes(4).toString('hex')).digest('hex'),
@@ -159,7 +169,7 @@ export async function createSharedCard(body, { status = 'published', requestedBy
         ]);
         throw err;
     }
-    return (await sharedCards({ ids: [id] }))[0];
+    return id;
 }
 
 /**

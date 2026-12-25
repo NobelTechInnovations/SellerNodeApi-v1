@@ -1,0 +1,45 @@
+{
+  "department": "Home & Kitchen",
+  "section": "Bath & Cleaning Tools",
+  "items": {
+    "Mops & Brooms": [
+      {"key":"bottle-cleaning-brush-1-pc","brand":null,"title":"Bottle Cleaning Brush","size":"1 pc","loose":true,"from":"own"},
+      {"key":"cobweb-brush-jala-jhadu-1-pc","brand":null,"title":"Cobweb Brush (Jala Jhadu)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"cotton-floor-mop-with-stick-1-pc","brand":null,"title":"Cotton Floor Mop with Stick","size":"1 pc","loose":true,"from":"own"},
+      {"key":"floor-cleaning-cloth-pocha-1-pc","brand":null,"title":"Floor Cleaning Cloth (Pocha)","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"floor-cleaning-cloth-pocha-3-pcs","brand":null,"title":"Floor Cleaning Cloth (Pocha)","size":"3 pcs","loose":true,"from":"own"},
+      {"key":"floor-wiper-1-pc","brand":null,"title":"Floor Wiper","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"gala-no-dust-broom-1-pc","brand":"Gala","title":"Gala No Dust Broom","size":"1 pc","barcode":"8901663104000","from":"openfoodfacts"},
+      {"key":"gala-no-dust-broom-2-in-1-1-pc","brand":"Gala","title":"Gala No Dust Broom 2 in 1","size":"1 pc","barcode":"8901663204007","from":"openproductsfacts"},
+      {"key":"hard-broom-seenk-jhadu-1-pc","brand":null,"title":"Hard Broom (Seenk Jhadu)","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"hard-broom-seenk-jhadu-2-pcs","brand":null,"title":"Hard Broom (Seenk Jhadu)","size":"2 pcs","loose":true,"from":"own"},
+      {"key":"khajoor-broom-khajoor-jhadu-1-pc","brand":null,"title":"Khajoor Broom (Khajoor Jhadu)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"plastic-dustpan-supdi-1-pc","brand":null,"title":"Plastic Dustpan (Supdi)","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"soft-broom-phool-jhadu-1-pc","brand":null,"title":"Soft Broom (Phool Jhadu)","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"soft-broom-phool-jhadu-2-pcs","brand":null,"title":"Soft Broom (Phool Jhadu)","size":"2 pcs","loose":true,"from":"own"},
+      {"key":"toilet-cleaning-brush-1-pc","brand":null,"title":"Toilet Cleaning Brush","size":"1 pc","starter":true,"loose":true,"from":"own"}
+    ],
+    "Buckets & Mugs": [
+      {"key":"plastic-bath-mug-1-l","brand":null,"title":"Plastic Bath Mug","size":"1 L","starter":true,"loose":true,"from":"own"},
+      {"key":"plastic-bath-stool-patla-1-pc","brand":null,"title":"Plastic Bath Stool (Patla)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"plastic-bucket-5-l","brand":null,"title":"Plastic Bucket","size":"5 L","loose":true,"from":"own"},
+      {"key":"plastic-bucket-16-l","brand":null,"title":"Plastic Bucket","size":"16 L","starter":true,"loose":true,"from":"own"},
+      {"key":"plastic-bucket-20-l","brand":null,"title":"Plastic Bucket","size":"20 L","loose":true,"from":"own"},
+      {"key":"plastic-wash-tub-25-l","brand":null,"title":"Plastic Wash Tub","size":"25 L","loose":true,"from":"own"}
+    ],
+    "Laundry Accessories": [
+      {"key":"cloth-pegs-clips-12-pcs","brand":null,"title":"Cloth Pegs (Clips)","size":"12 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"cloth-pegs-clips-24-pcs","brand":null,"title":"Cloth Pegs (Clips)","size":"24 pcs","loose":true,"from":"own"},
+      {"key":"cloth-washing-brush-1-pc","brand":null,"title":"Cloth Washing Brush","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"clothes-line-rope-10-m","brand":null,"title":"Clothes Line Rope","size":"10 m","starter":true,"loose":true,"from":"own"},
+      {"key":"clothes-line-rope-20-m","brand":null,"title":"Clothes Line Rope","size":"20 m","loose":true,"from":"own"},
+      {"key":"plastic-hangers-6-pcs","brand":null,"title":"Plastic Hangers","size":"6 pcs","loose":true,"from":"own"},
+      {"key":"plastic-hangers-12-pcs","brand":null,"title":"Plastic Hangers","size":"12 pcs","loose":true,"from":"own"}
+    ],
+    "Bathroom Accessories": [
+      {"key":"bath-loofah-1-pc","brand":null,"title":"Bath Loofah","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"pumice-stone-1-pc","brand":null,"title":"Pumice Stone","size":"1 pc","loose":true,"from":"own"},
+      {"key":"soap-dish-1-pc","brand":null,"title":"Soap Dish","size":"1 pc","loose":true,"from":"own"}
+    ]
+  }
+}

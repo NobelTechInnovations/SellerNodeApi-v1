@@ -1,0 +1,17 @@
+{
+  "department": "Home & Kitchen",
+  "section": "Garden & Outdoor",
+  "items": {
+    "Pots & Planters": [
+      {"key":"clay-bird-water-bowl-1-pc","brand":null,"title":"Clay Bird Water Bowl","size":"1 pc","loose":true,"from":"own"},
+      {"key":"clay-flower-pot-gamla-6-inch","brand":null,"title":"Clay Flower Pot (Gamla)","size":"6 inch","loose":true,"from":"own"},
+      {"key":"clay-flower-pot-gamla-8-inch","brand":null,"title":"Clay Flower Pot (Gamla)","size":"8 inch","loose":true,"from":"own"},
+      {"key":"clay-flower-pot-gamla-10-inch","brand":null,"title":"Clay Flower Pot (Gamla)","size":"10 inch","loose":true,"from":"own"}
+    ],
+    "Fertilizers & Soil": [
+      {"key":"coco-peat-block-1-pc","brand":null,"title":"Coco Peat Block","size":"1 pc","loose":true,"from":"own"},
+      {"key":"vermicompost-1-kg","brand":null,"title":"Vermicompost","size":"1 kg","loose":true,"from":"own"},
+      {"key":"vermicompost-5-kg","brand":null,"title":"Vermicompost","size":"5 kg","loose":true,"from":"own"}
+    ]
+  }
+}

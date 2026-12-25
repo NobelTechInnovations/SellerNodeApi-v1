@@ -1,0 +1,40 @@
+{
+  "department": "Home & Kitchen",
+  "section": "Kitchen & Dining",
+  "items": {
+    "Glassware & Drinkware": [
+      {"key":"clay-cup-kulhad-6-pcs","brand":null,"title":"Clay Cup (Kulhad)","size":"6 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"clay-cup-kulhad-12-pcs","brand":null,"title":"Clay Cup (Kulhad)","size":"12 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"clay-cup-kulhad-50-pcs","brand":null,"title":"Clay Cup (Kulhad)","size":"50 pcs","loose":true,"from":"own"},
+      {"key":"clay-glass-mitti-ka-glass-2-pcs","brand":null,"title":"Clay Glass (Mitti ka Glass)","size":"2 pcs","loose":true,"from":"own"},
+      {"key":"clay-glass-mitti-ka-glass-6-pcs","brand":null,"title":"Clay Glass (Mitti ka Glass)","size":"6 pcs","loose":true,"from":"own"},
+      {"key":"clay-water-bottle-mitti-ki-bottle-1-l","brand":null,"title":"Clay Water Bottle (Mitti ki Bottle)","size":"1 L","loose":true,"from":"own"},
+      {"key":"terracotta-cup-and-saucer-2-pcs","brand":null,"title":"Terracotta Cup and Saucer","size":"2 pcs","loose":true,"from":"own"}
+    ],
+    "Kitchen Storage & Containers": [
+      {"key":"clay-curd-pot-dahi-handi-500-ml","brand":null,"title":"Clay Curd Pot (Dahi Handi)","size":"500 ml","loose":true,"from":"own"},
+      {"key":"clay-curd-pot-dahi-handi-1-l","brand":null,"title":"Clay Curd Pot (Dahi Handi)","size":"1 L","loose":true,"from":"own"},
+      {"key":"clay-surahi-2-l","brand":null,"title":"Clay Surahi","size":"2 L","loose":true,"from":"own"},
+      {"key":"clay-water-pot-matka-5-l","brand":null,"title":"Clay Water Pot (Matka)","size":"5 L","loose":true,"from":"own"},
+      {"key":"clay-water-pot-matka-10-l","brand":null,"title":"Clay Water Pot (Matka)","size":"10 L","starter":true,"loose":true,"from":"own"},
+      {"key":"clay-water-pot-matka-15-l","brand":null,"title":"Clay Water Pot (Matka)","size":"15 L","loose":true,"from":"own"}
+    ],
+    "Cookware": [
+      {"key":"clay-cooking-pot-mitti-ki-handi-1-l","brand":null,"title":"Clay Cooking Pot (Mitti ki Handi)","size":"1 L","loose":true,"from":"own"},
+      {"key":"clay-cooking-pot-mitti-ki-handi-2-l","brand":null,"title":"Clay Cooking Pot (Mitti ki Handi)","size":"2 L","loose":true,"from":"own"},
+      {"key":"clay-tawa-mitti-ka-tawa-1-pc","brand":null,"title":"Clay Tawa (Mitti ka Tawa)","size":"1 pc","loose":true,"from":"own"}
+    ],
+    "Kitchen Tools": [
+      {"key":"atta-sieve-chhalni-1-pc","brand":null,"title":"Atta Sieve (Chhalni)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"kitchen-knife-1-pc","brand":null,"title":"Kitchen Knife","size":"1 pc","loose":true,"from":"own"},
+      {"key":"lemon-squeezer-1-pc","brand":null,"title":"Lemon Squeezer","size":"1 pc","loose":true,"from":"own"},
+      {"key":"steel-tongs-chimta-1-pc","brand":null,"title":"Steel Tongs (Chimta)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"tea-strainer-steel-chhanni-1-pc","brand":null,"title":"Tea Strainer Steel (Chhanni)","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"vegetable-grater-kaddukas-1-pc","brand":null,"title":"Vegetable Grater (Kaddukas)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"vegetable-peeler-1-pc","brand":null,"title":"Vegetable Peeler","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"wooden-rolling-board-chakla-1-pc","brand":null,"title":"Wooden Rolling Board (Chakla)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"wooden-rolling-pin-belan-1-pc","brand":null,"title":"Wooden Rolling Pin (Belan)","size":"1 pc","loose":true,"from":"own"},
+      {"key":"wooden-spatula-1-pc","brand":null,"title":"Wooden Spatula","size":"1 pc","loose":true,"from":"own"}
+    ]
+  }
+}

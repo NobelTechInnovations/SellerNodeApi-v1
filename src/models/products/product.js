@@ -85,11 +85,14 @@ const productSchema = new mongoose.Schema({
     mrp_source: { type: String, trim: true },
     // "Everyday items": what almost every small shop sells, shown first when a shop adds items.
     starter: { type: Boolean },
-    // Cards loaded by scripts/seedSharedCatalog.js: which list, which row of it, and a
-    // fingerprint of what was written, so a card staff changed is never written over.
+    // Cards loaded by scripts/seedSharedCatalog.js: which list, which row of it, fingerprints
+    // of what was written (a card staff changed since is never written over) and of the row it
+    // came from, and the photo that was fetched for it.
     seed_tag: { type: String, index: { sparse: true } },
     seed_key: { type: String, index: { unique: true, sparse: true } },
-    seed_hash: { type: String }
+    seed_hash: { type: String },
+    seed_row: { type: String },
+    seed_photo: { type: String }
 }, {
     timestamps: true,
     toJSON: { virtuals: true },

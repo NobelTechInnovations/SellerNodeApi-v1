@@ -1,0 +1,35 @@
+{
+  "department": "Pet Supplies",
+  "section": "Pet Food",
+  "items": {
+    "Dog Food": [
+      {"key":"drools-adult-wet-dog-food-chunks-in-gravy-12-x-60-g","brand":"Drools","title":"Drools Adult Wet Dog Food Chunks in Gravy","size":"12 x 60 g","barcode":"8906125485109","from":"openfoodfacts"},
+      {"key":"drools-puppy-dry-dog-food-1-2-kg","brand":"Drools","title":"Drools Puppy Dry Dog Food","size":"1.2 kg","barcode":"8906125483976","photo":"https://images.openfoodfacts.org/images/products/890/612/548/3976/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"pedigree-adult-dry-dog-food-1-kg","brand":"Pedigree","title":"Pedigree Adult Dry Dog Food","size":"1 kg","barcode":"8906002482924","photo":"https://images.openpetfoodfacts.org/images/products/890/600/248/2924/front_en.5.400.jpg","from":"openpetfoodfacts"},
+      {"key":"pedigree-adult-dry-dog-food-chicken-and-vegetables-1-kg","brand":"Pedigree","title":"Pedigree Adult Dry Dog Food Chicken & Vegetables","size":"1 kg","barcode":"8906002482856","photo":"https://images.openpetfoodfacts.org/images/products/890/600/248/2856/front_en.7.400.jpg","from":"openpetfoodfacts"},
+      {"key":"pedigree-adult-dry-dog-food-chicken-and-vegetables-2-8-kg","brand":"Pedigree","title":"Pedigree Adult Dry Dog Food Chicken & Vegetables","size":"2.8 kg","barcode":"8906002482757","photo":"https://images.openpetfoodfacts.org/images/products/890/600/248/2757/front_en.3.400.jpg","from":"openpetfoodfacts"},
+      {"key":"pedigree-adult-dry-dog-food-meat-and-rice-2-8-kg","brand":"Pedigree","title":"Pedigree Adult Dry Dog Food Meat & Rice","size":"2.8 kg","barcode":"8906002482948","photo":"https://images.openpetfoodfacts.org/images/products/890/600/248/2948/front_en.3.400.jpg","from":"openpetfoodfacts"},
+      {"key":"pedigree-adult-wet-dog-food-chicken-and-liver-chunks-in-gravy-70-g","brand":"Pedigree","title":"Pedigree Adult Wet Dog Food Chicken & Liver Chunks in Gravy","size":"70 g","starter":true,"from":"shop page"},
+      {"key":"pedigree-puppy-dry-dog-food-chicken-and-milk-1-kg","brand":"Pedigree","title":"Pedigree Puppy Dry Dog Food Chicken & Milk","size":"1 kg","barcode":"8906002482986","from":"openpetfoodfacts"},
+      {"key":"pedigree-puppy-dry-dog-food-chicken-and-milk-2-8-kg","brand":"Pedigree","title":"Pedigree Puppy Dry Dog Food Chicken & Milk","size":"2.8 kg","barcode":"8906002483006","photo":"https://images.openpetfoodfacts.org/images/products/890/600/248/3006/front_en.3.400.jpg","from":"openpetfoodfacts"}
+    ],
+    "Pet Treats": [
+      {"key":"pedigree-biscrok-biscuits-with-chicken-900-g","brand":"Pedigree","title":"Pedigree Biscrok Biscuits with Chicken","size":"900 g","barcode":"8902433005237","photo":"https://images.openpetfoodfacts.org/images/products/890/243/300/5237/front_en.3.400.jpg","from":"openpetfoodfacts"},
+      {"key":"pedigree-biscrok-biscuits-with-milk-and-chicken-500-g","brand":"Pedigree","title":"Pedigree Biscrok Biscuits with Milk & Chicken","size":"500 g","barcode":"8902433001383","photo":"https://images.openpetfoodfacts.org/images/products/890/243/300/1383/front_en.5.400.jpg","from":"openpetfoodfacts"}
+    ],
+    "Cat Food": [
+      {"key":"whiskas-adult-dry-cat-food-mackerel-480-g","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Mackerel","size":"480 g","from":"shop page"},
+      {"key":"whiskas-adult-dry-cat-food-mackerel-1-2-kg","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Mackerel","size":"1.2 kg","from":"shop page"},
+      {"key":"whiskas-adult-dry-cat-food-ocean-fish-480-g","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Ocean Fish","size":"480 g","starter":true,"from":"shop page"},
+      {"key":"whiskas-adult-dry-cat-food-ocean-fish-1-2-kg","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Ocean Fish","size":"1.2 kg","from":"shop page"},
+      {"key":"whiskas-adult-dry-cat-food-ocean-fish-3-kg","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Ocean Fish","size":"3 kg","from":"shop page"},
+      {"key":"whiskas-adult-dry-cat-food-tuna-1-2-kg","brand":"Whiskas","title":"Whiskas Adult Dry Cat Food Tuna","size":"1.2 kg","from":"shop page"},
+      {"key":"whiskas-adult-wet-cat-food-ocean-fish-80-g","brand":"Whiskas","title":"Whiskas Adult Wet Cat Food Ocean Fish","size":"80 g","starter":true,"from":"shop page"}
+    ],
+    "Bird & Fish Food": [
+      {"key":"bajra-for-birds-1-kg","brand":null,"title":"Bajra for Birds","size":"1 kg","loose":true,"from":"own"},
+      {"key":"bird-food-mixed-grains-pakshi-dana-500-g","brand":null,"title":"Bird Food Mixed Grains (Pakshi Dana)","size":"500 g","starter":true,"loose":true,"from":"own"},
+      {"key":"bird-food-mixed-grains-pakshi-dana-1-kg","brand":null,"title":"Bird Food Mixed Grains (Pakshi Dana)","size":"1 kg","loose":true,"from":"own"}
+    ]
+  }
+}
