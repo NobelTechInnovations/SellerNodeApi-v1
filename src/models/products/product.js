@@ -14,6 +14,11 @@ const productSchema = new mongoose.Schema({
         type: String,
         trim: true
     },
+    // The seller's tick "This product has no brand" (a clay diya, loose vegetables): then
+    // brand is empty. Not set on older products: an empty or "Generic" brand means the same.
+    no_brand: {
+        type: Boolean
+    },
     status: {
         type: String,
         enum: ['draft', 'published', 'archived','suspended','varification_failed','in-review'],
@@ -72,7 +77,19 @@ const productSchema = new mongoose.Schema({
     pack_size: {
         type: String,
         trim: true
-    }
+    },
+    // Shared cards only. loose: sold by weight or piece without a printed MRP (onions, a clay
+    // diya), so a shop only sets a price. A packed card may also have no MRP (no ProductPrice
+    // row): then each shop types the one on its own pack. mrp_source: where a card's MRP is from.
+    loose: { type: Boolean },
+    mrp_source: { type: String, trim: true },
+    // "Everyday items": what almost every small shop sells, shown first when a shop adds items.
+    starter: { type: Boolean },
+    // Cards loaded by scripts/seedSharedCatalog.js: which list, which row of it, and a
+    // fingerprint of what was written, so a card staff changed is never written over.
+    seed_tag: { type: String, index: { sparse: true } },
+    seed_key: { type: String, index: { unique: true, sparse: true } },
+    seed_hash: { type: String }
 }, {
     timestamps: true,
     toJSON: { virtuals: true },

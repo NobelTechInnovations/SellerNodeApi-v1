@@ -1,6 +1,7 @@
 import {
     ShopError, sharedCards, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
+import { answering } from '../../../services/shops/shopError.js';
 import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability.js';
 
 /*
@@ -8,15 +9,7 @@ import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability
  * shops). The shop only sets its price (max MRP) and quantity. Phone-first.
  * Mounted at /v1/seller/shop.
  */
-const handle = (fn) => async (req, res) => {
-    try {
-        res.status(200).json({ success: true, data: await fn(req) });
-    } catch (err) {
-        const status = err instanceof ShopError ? err.status : (err?.name === 'ValidationError' || err?.name === 'CastError' ? 400 : 500);
-        if (status === 500) console.error('[shop]', err);
-        res.status(status).json({ success: false, error: status === 500 ? 'Something went wrong. Try again.' : err.message, field: err.field || undefined });
-    }
-};
+const handle = (fn) => answering('shop', fn);
 const me = (req) => req.user._id;
 
 // GET /status → open/closed, misses today, accept time

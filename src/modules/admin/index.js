@@ -19,6 +19,7 @@ import returnRoutes from './routes/returnRoutes.js';
 import payoutRoutes from './routes/payoutRoutes.js';
 import reviewRoutes from './routes/reviewRoutes.js';
 import { sharedCatalogRoutes, shopRoutes } from './routes/sharedCatalogRoutes.js';
+import { brandRoutes, brandPermissionRoutes } from './routes/brandRoutes.js';
 import adminAuth from '../../middleware/adminAuth.js';
 import { getOverview } from './controllers/overviewController.js';
 import { notices } from '../../services/shopNotices.js';
@@ -50,6 +51,8 @@ router.use('/returns', returnRoutes);
 router.use('/reviews', reviewRoutes);
 router.use('/shared-catalog', sharedCatalogRoutes);
 router.use('/shops', shopRoutes);
+router.use('/brands', brandRoutes);
+router.use('/brand-permissions', brandPermissionRoutes);
 router.get('/overview', adminAuth, getOverview);
 // Admin ▸ Notifications: how many messages went to shops by themselves.
 router.get('/auto-messages', adminAuth, async (req, res) => {

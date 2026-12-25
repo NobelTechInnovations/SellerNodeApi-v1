@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import {
     ShopError, sharedCards, createSharedCard, updateSharedCard, addOffers, updateOffer, removeOffer, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
+import { answering } from '../../../services/shops/shopError.js';
 import { onboardShop } from '../../../services/shops/shopOnboarding.js';
 import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability.js';
 import ShopOffer from '../../../models/shops/shopOffer.js';
@@ -12,15 +13,7 @@ import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.j
  *   /v1/admin/shared-catalog  one card per generic item (Parle-G 70 g)
  *   /v1/admin/shops           onboard a shop, add items for it, keep its stock (assisted)
  */
-const handle = (fn, ok = 200) => async (req, res) => {
-    try {
-        res.status(ok).json({ success: true, data: await fn(req) });
-    } catch (err) {
-        const status = err instanceof ShopError ? err.status : (err?.name === 'ValidationError' || err?.name === 'CastError' ? 400 : 500);
-        if (status === 500) console.error('[shared-catalog]', err);
-        res.status(status).json({ success: false, error: status === 500 ? 'Something went wrong. Try again.' : err.message, field: err.field || undefined });
-    }
-};
+const handle = (fn, ok) => answering('shared-catalog', fn, ok);
 const sellerParam = (req) => {
     if (!mongoose.isValidObjectId(req.params.sellerId)) throw new ShopError('Shop not found', 404);
     return new mongoose.Types.ObjectId(req.params.sellerId);

@@ -96,11 +96,13 @@ const statusOf = async (id) => (await Product.findOne({ product_id: id }).lean()
 const checkOf = (id) => ListingCheck.findOne({ product_id: id }).lean();
 const settle = () => new Promise((r) => setTimeout(r, 300)); // lets a background AI check finish
 
+const { decideBrand } = await import('../services/catalog/brandRules.js');
 before(async () => {
     mongo = await MongoMemoryServer.create();
     await mongoose.connect(mongo.getUri());
     // Build every index first: a build racing a test write can stall it (production has its indexes).
     await Promise.all(mongoose.modelNames().map((name) => mongoose.model(name).init()));
+    await decideBrand('Indigo Co', { kind: 'open' }); // a brand nobody has judged waits for staff (brand-rule.test.mjs)
     seller = await User.create({ phone: '9990002222', name: 'Indigo Co', status: 'active' });
     const root = await Category.create({ name: 'Clothing', slug: 'clothing' });
     leaf = await Category.create({ name: 'T-shirts', slug: 't-shirts', parent: root._id, ancestors: [root._id] });

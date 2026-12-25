@@ -45,6 +45,8 @@ import SellerCategory from '../../../models/products/sellerCategory.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { reviewAfterSave, sellerView, checksFor, whenLive } from '../../../services/catalog/listingReview.js';
 import ListingCheck from '../../../models/products/listingCheck.js';
+import { brandSaid, isNoBrand, askPermission } from '../../../services/catalog/brandRules.js';
+import { ShopError } from '../../../services/shops/shopError.js';
 
 /*
  * Seller products. Rules that hold for every handler here:
@@ -109,6 +111,17 @@ function savedMessage(status, check) {
     return 'Saved';
 }
 
+/** A save's brand, or null after answering 400 at the field (brandRules.js: one brand, or the tick "no brand"). */
+async function brandOf(res, body) {
+    try {
+        return await brandSaid(body);
+    } catch (err) {
+        if (!(err instanceof ShopError)) throw err;
+        sendError(res, err.message, { field: err.field }, err.status);
+        return null;
+    }
+}
+
 /** Runs the automatic review after a save that left the product in review. */
 async function reviewed(product) {
     if (product.status !== 'in-review') {
@@ -144,6 +157,10 @@ export const createProduct = async (req, res) => {
         if (!mongoose.isValidObjectId(input.category_id)) return sendError(res, 'Choose a category', null, 400);
         const category = await Category.findById(input.category_id).lean();
         if (!category) return sendError(res, 'Category not found', null, 400);
+        // The panel asks for the brand in step 2 (details); a brand sent here follows the same rule.
+        const saysBrand = input.no_brand !== undefined || (typeof input.brand === 'string' && input.brand.trim());
+        const said = saysBrand ? await brandOf(res, input) : {};
+        if (!said) return;
 
         session = await mongoose.startSession();
         session.startTransaction();
@@ -152,7 +169,8 @@ export const createProduct = async (req, res) => {
         // Only these fields come from the seller: a new listing always starts as a draft.
         const [created] = await Product.create([{
             category_id: category._id,
-            brand: typeof input.brand === 'string' && input.brand.trim() ? input.brand.trim() : undefined,
+            brand: said.brand,
+            no_brand: said.no_brand,
             condition: ['new', 'used', 'refurbished'].includes(input.condition) ? input.condition : 'new',
             status: 'draft',
             slug,
@@ -553,6 +571,7 @@ export const getProductDetails = async (req, res) => {
         return sendSuccess(res, 'Product details retrieved successfully', {
             product: {
                 ...product,
+                no_brand: isNoBrand(product.brand), // also for older listings: nothing or "Generic Product"
                 review: sellerView(product.status, check),
                 type: combinations.length ? 'variable' : (product.type || 'simple'),
                 category_id: category ? { _id: category._id, name: category.name } : null,
@@ -589,10 +608,15 @@ export const updateProduct = async (req, res) => {
         const currentImages = await Images.findOne({ product_id: productId }).lean();
         const update = {};
         let contentChanged = false;
+        let brandTold = false; // the tick is new, the brand isn't: saved without a new review
 
-        if (typeof input.brand === 'string' && input.brand.trim() !== (own.product.brand || '')) {
-            update.brand = input.brand.trim();
-            contentChanged = true;
+        if (typeof input.brand === 'string' || input.no_brand !== undefined) {
+            const said = await brandOf(res, { brand: input.brand, no_brand: input.no_brand });
+            if (!said) return;
+            Object.assign(update, { brand: said.brand, no_brand: said.no_brand });
+            // "Generic Product" and the tick say the same thing.
+            contentChanged = (said.brand || '') !== (isNoBrand(own.product.brand) ? '' : own.product.brand);
+            brandTold = said.no_brand !== own.product.no_brand;
         }
         if (['new', 'used', 'refurbished'].includes(input.condition) && input.condition !== own.product.condition) {
             update.condition = input.condition;
@@ -628,6 +652,7 @@ export const updateProduct = async (req, res) => {
         }
 
         if (!contentChanged) {
+            if (brandTold) await Product.updateOne({ product_id: productId }, update.brand ? { $set: update } : { $set: { no_brand: true }, $unset: { brand: 1 } });
             return sendSuccess(res, 'Nothing to update', { product: { product_id: productId, status: own.product.status } });
         }
 
@@ -689,10 +714,14 @@ export const updateProductDetails = async (req, res) => {
         if (!own) return;
         const product = own.product;
         const productId = product.product_id;
-        const { categoryId, attributes, pricing = {}, stock, weight, brand, hasVariations, variations } = req.body;
+        const { categoryId, attributes, pricing = {}, stock, weight, hasVariations, variations, no_brand: noBrand } = req.body;
 
         const invalid = validDetails(req.body);
         if (invalid) return sendError(res, invalid, null, 400);
+        // Nothing about the brand (older clients): it stays as it is.
+        const said = noBrand !== undefined || req.body.brand?.name ? await brandOf(res, { brand: req.body.brand?.name, no_brand: noBrand }) : {};
+        if (!said) return;
+        const brand = req.body.brand || said.no_brand !== undefined ? { ...req.body.brand, name: said.brand || '' } : undefined;
 
         // What changes decides the status: price and stock stay live, anything else is reviewed.
         const [meta, existingCombos] = await Promise.all([
@@ -701,7 +730,7 @@ export const updateProductDetails = async (req, res) => {
         ]);
         const nextCategory = mongoose.isValidObjectId(categoryId) ? String(categoryId) : String(product.category_id || '');
         const attrsKey = (list) => JSON.stringify((list || []).map((a) => [a.name, String(a.value ?? '')]).sort());
-        const brandKey = (b) => JSON.stringify([b?.name || '', b?.manufacturer || '', b?.packer || '']);
+        const brandKey = (b) => JSON.stringify([isNoBrand(b?.name) ? '' : b.name, b?.manufacturer || '', b?.packer || '']);
         const variantSet = (list) => JSON.stringify((list || []).map((c) => variantKey(c.variant instanceof Map ? Object.fromEntries(c.variant) : c.variant)).sort());
         const contentChanged = !meta
             || nextCategory !== String(product.category_id || '')
@@ -713,11 +742,12 @@ export const updateProductDetails = async (req, res) => {
 
         // An unchanged brand keeps its authorisation document unless a new one is sent.
         const brandDetails = brand ? {
-            name: String(brand.name || '').trim(),
+            name: brand.name,
             manufacturer: brand.manufacturer || '',
             packer: brand.packer || '',
-            documentUrl: brand.documentUrl
-                || (meta?.brand_details?.name === String(brand.name || '').trim() ? meta?.brand_details?.documentUrl : undefined),
+            documentUrl: brand.name
+                ? brand.documentUrl || (meta?.brand_details?.name === brand.name ? meta?.brand_details?.documentUrl : undefined)
+                : undefined,
         } : meta?.brand_details || {};
 
         session = await mongoose.startSession();
@@ -725,7 +755,7 @@ export const updateProductDetails = async (req, res) => {
 
         if (mongoose.isValidObjectId(categoryId)) product.category_id = categoryId;
         product.type = hasVariations ? 'variable' : 'simple';
-        if (brandDetails.name) product.brand = brandDetails.name;
+        if (said.no_brand !== undefined) Object.assign(product, { brand: said.brand, no_brand: said.no_brand });
 
         await ProductMeta.findOneAndUpdate(
             { product_id: productId },
@@ -795,6 +825,8 @@ export const updateProductDetails = async (req, res) => {
         );
 
         await session.commitTransaction();
+        // A new paper for the brand goes to staff once (Small shops ▸ Brands); the review says it waits.
+        if (said.brand && brand?.documentUrl) await askPermission(req.user._id, said.brand, brand.documentUrl);
         const after = await reviewed(product);
 
         return sendSuccess(res, savedMessage(after.status, after.check), {

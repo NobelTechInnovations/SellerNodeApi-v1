@@ -23,6 +23,13 @@ const productImageSchema = new mongoose.Schema({
         default: []
     },
 
+    // A photo from an open collection (Open Food Facts, …): whose it is and under which
+    // licence. Shown wherever the item has a page of its own; goes when the photo is replaced.
+    credit: {
+        type: new mongoose.Schema({ source: String, licence: String, page: String }, { _id: false }),
+        default: undefined
+    },
+
     // What the check of the main photo found (services/catalog/mainImage.js), and
     // the address it was made for. buyer-service ranks white main photos higher.
     main_check: {
