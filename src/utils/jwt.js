@@ -7,6 +7,7 @@ export const generateToken = (user) => {
     const payload = {
         id: user._id,
         role: user.role,
+        name: user.name, // the other services write down who did what
     };
     return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
     // 7d means 7 days

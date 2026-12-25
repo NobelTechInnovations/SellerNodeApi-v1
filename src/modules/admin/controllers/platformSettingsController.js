@@ -2,6 +2,7 @@ import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
     businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings, savePromoCards, saveOyklaneAds,
     saveShopOffers, saveBanners, savePages, returnSettingsView, saveReturnSettings, notifySettingsView, saveNotifySettings,
+    controlSettingsView, saveControlSettings,
 } from '../../../services/settings/platformSettings.js';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
 import { media } from '../../../utils/s3Service.js';
@@ -69,6 +70,14 @@ export const getNotify = async (req, res) => {
 };
 export const putNotify = async (req, res) => {
     try { return res.json({ success: true, message: 'Saved. It counts within a minute.', data: await saveNotifySettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putNotify'); }
+};
+
+// Admin ▸ App & website.
+export const getControl = async (req, res) => {
+    try { return res.json({ success: true, data: await controlSettingsView() }); } catch (err) { return fail(res, err, 'getControl'); }
+};
+export const putControl = async (req, res) => {
+    try { return res.json({ success: true, message: 'Saved. Orders follow it within a minute; the app and the website show it within a few minutes.', data: await saveControlSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putControl'); }
 };
 
 // Settings ▸ Promo cards: only the super admin (the route checks it).

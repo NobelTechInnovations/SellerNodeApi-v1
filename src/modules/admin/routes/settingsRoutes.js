@@ -5,7 +5,7 @@ import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiS
 import {
     getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview,
     putPromos, postPromoImage, putOyklaneAds, putOffers, putBanners, putPages, postBannerImage,
-    getReturns, putReturns, getNotify, putNotify,
+    getReturns, putReturns, getNotify, putNotify, getControl, putControl,
 } from '../controllers/platformSettingsController.js';
 
 // Settings ▸ AI. Every staff role can see it; only owners and admins change or test it.
@@ -49,6 +49,10 @@ router.get('/returns', adminAuth, getReturns);
 router.put('/returns', adminAuth, requireAdminRole('super_admin', 'admin'), putReturns);
 router.get('/notify', adminAuth, getNotify);
 router.put('/notify', adminAuth, requireAdminRole('super_admin', 'admin'), putNotify);
+
+// Admin ▸ App & website (who may order now, notices, ways to pay, app versions, the home page) with the list of changes.
+router.get('/control', adminAuth, getControl);
+router.put('/control', adminAuth, requireAdminRole('super_admin', 'admin'), putControl);
 
 // Settings ▸ Review (approve sellers and publish products automatically, review time).
 router.get('/review', adminAuth, getReview);

@@ -6,6 +6,7 @@ import Order from '../../../models/orders/order.js';
 import OrderCustomer from '../../../models/customers/customer.js';
 import { bus } from '../../../events/bus.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
+import { DELETED } from '../../../events/customerEvents.js';
 
 const BLOCKED = 'suspended';
 const CLOSED = ['cancelled', 'rejected', 'failed', 'payment_failed'];
@@ -21,7 +22,7 @@ const view = (a, stats) => ({
     name: a.name || null,
     phone: a.phone || null,
     email: a.email || null,
-    status: a.account_status === BLOCKED ? 'blocked' : 'active',
+    status: { [BLOCKED]: 'blocked', [DELETED]: 'deleted' }[a.account_status] || 'active',
     account_level: a.account_level || 'free',
     joined_at: a.created_at || null,
     last_login_at: a.last_login_at || null,
@@ -49,14 +50,15 @@ async function orderStats(ids) {
     return new Map(rows.map((r) => [String(r._id), r]));
 }
 
-// GET /v1/admin/buyers?q=&status=active|blocked&sort=newest|last_login|name&page=&limit=
+// GET /v1/admin/buyers?q=&status=active|blocked|deleted&sort=newest|last_login|name&page=&limit=
 export const listBuyers = async (req, res) => {
     try {
         const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 25, 1), 100);
         const filter = {};
         if (req.query.status === 'blocked') filter.account_status = BLOCKED;
-        if (req.query.status === 'active') filter.account_status = { $ne: BLOCKED };
+        if (req.query.status === 'deleted') filter.account_status = DELETED;
+        if (req.query.status === 'active') filter.account_status = { $nin: [BLOCKED, DELETED] };
         const q = String(req.query.q || '').trim().slice(0, 60);
         if (q) {
             const rx = { $regex: escapeRegex(q), $options: 'i' };
@@ -64,17 +66,18 @@ export const listBuyers = async (req, res) => {
             if (mongoose.isValidObjectId(q)) filter.$or.push({ _id: new mongoose.Types.ObjectId(q) });
         }
         const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-        const [total, accounts, all, blocked, newThisWeek] = await Promise.all([
+        const [total, accounts, all, blocked, deleted, newThisWeek] = await Promise.all([
             BuyerAccount.countDocuments(filter),
             BuyerAccount.find(filter).sort(SORTS[req.query.sort] || SORTS.newest).skip((page - 1) * limit).limit(limit).lean(),
             BuyerAccount.estimatedDocumentCount(),
             BuyerAccount.countDocuments({ account_status: BLOCKED }),
+            BuyerAccount.countDocuments({ account_status: DELETED }),
             BuyerAccount.countDocuments({ created_at: { $gte: weekAgo } }),
         ]);
         const stats = await orderStats(accounts.map((a) => a._id));
         return sendSuccess(res, 'OK', {
             buyers: accounts.map((a) => view(a, stats.get(String(a._id)))),
-            counts: { all, blocked, active: Math.max(0, all - blocked), new_this_week: newThisWeek },
+            counts: { all, blocked, deleted, active: Math.max(0, all - blocked - deleted), new_this_week: newThisWeek },
             pagination: { total, page, limit, totalPages: Math.max(Math.ceil(total / limit), 1) },
         });
     } catch (error) {
@@ -103,7 +106,7 @@ export const getBuyer = async (req, res) => {
         return sendSuccess(res, 'OK', {
             buyer: {
                 ...view(base, stats.get(id)),
-                last_address: lastSnap ? { address: lastSnap.address, pincode: lastSnap.pincode, latitude: lastSnap.latitude, longitude: lastSnap.longitude } : null,
+                last_address: lastSnap && account?.account_status !== DELETED ? { address: lastSnap.address, pincode: lastSnap.pincode, latitude: lastSnap.latitude, longitude: lastSnap.longitude } : null,
                 recent_orders: orders.map((o) => ({
                     order_number: o.order_number, status: o.status, amount: o.final_amount ?? o.total_amount ?? 0,
                     delivery_type: o.delivery_type || 'same_day', created_at: o.createdAt,
@@ -123,8 +126,9 @@ async function setStatus(req, res, status) {
     if (status === BLOCKED && !reason) return sendError(res, 'Give a reason for blocking', null, 400);
 
     const customerId = new mongoose.Types.ObjectId(id);
-    const known = await BuyerAccount.exists({ _id: customerId }) || await Order.exists({ customer_id: customerId });
-    if (!known) return sendError(res, 'Buyer not found', null, 404);
+    const account = await BuyerAccount.findById(customerId, { account_status: 1 }).lean();
+    if (!account && !await Order.exists({ customer_id: customerId })) return sendError(res, 'Buyer not found', null, 404);
+    if (account?.account_status === DELETED) return sendError(res, 'The buyer deleted this account.', null, 409);
 
     const at = new Date();
     await BuyerAccount.updateOne(

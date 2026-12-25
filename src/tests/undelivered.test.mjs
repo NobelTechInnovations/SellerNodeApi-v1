@@ -32,7 +32,7 @@ async function order(status = 'out_for_delivery') {
     n += 1;
     const _id = new mongoose.Types.ObjectId();
     await ShopOffer.collection.insertOne({ seller_id: seller, product_id: `P${n}`, active: true, price: 5, mrp: 5, stock: 8 });
-    await ProductCombination.collection.insertOne({ sku: `SKU-${n}`, stock: 3 });
+    await ProductCombination.collection.insertOne({ product_id: `Q${n}`, sku: `SKU-${n}`, stock: 3 });
     await Order.collection.insertOne({
         _id, order_number: `OK-${n}`, seller_id: seller, status, final_amount: 320, delivery_type: 'same_day', extra: { payment: { method: 'cod' } },
         stock: { reserved: true, released_at: null, lines: [{ kind: 'offer', seller_id: String(seller), product_id: `P${n}`, qty: 2 }, { kind: 'combination', sku: `SKU-${n}`, qty: 1 }] },

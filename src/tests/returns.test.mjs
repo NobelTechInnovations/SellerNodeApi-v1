@@ -48,7 +48,7 @@ async function requested({ type = 'same_day', reason = 'damaged', at = NOON, ...
         await db('users').insertOne({ _id: seller, name: 'Shop owner', phone: '9876543210' });
     }
     await ShopOffer.collection.insertOne({ seller_id: seller, product_id: `P${n}`, active: true, price: 5, mrp: 5, stock: 8 });
-    await ProductCombination.collection.insertOne({ sku: `SKU-${n}`, stock: 3 });
+    await ProductCombination.collection.insertOne({ product_id: `Q${n}`, sku: `SKU-${n}`, stock: 3 });
     await db('ordercustomers').insertOne({ _id: customer, orderId: _id, name: 'Asha Rao', phone: '9000000101', address: '12 Carter Road', pincode: '400050', latitude: 19.065, longitude: 72.83 });
     await OrderProduct.collection.insertMany([
         { order_id: _id, sellerId: seller, productId: `P${n}`, qty: 2, total: 500, base_price: 250, product_instance: { name: 'Phone case' } },

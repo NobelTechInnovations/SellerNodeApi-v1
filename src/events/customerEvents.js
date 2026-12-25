@@ -28,4 +28,16 @@ export async function storeBuyerAccount(event) {
         ? { _id: d.customer_id, $or: [{ src_updated_at: null }, { src_updated_at: { $lte: updatedAt } }] }
         : { _id: d.customer_id };
     await BuyerAccount.updateOne(filter, { $set: set }, { upsert: !existing });
+    if (set.account_status === DELETED) await forgetBuyer(String(d.customer_id));
+}
+
+export const DELETED = 'deleted'; // the buyer deleted their account in the app or on the website
+
+/** What else staff keep of a buyer. Orders keep the name and address on their bill: tax law asks for them. */
+async function forgetBuyer(id) {
+    const db = mongoose.connection.db;
+    await Promise.all([
+        db.collection('support_inbox').updateMany({ app: 'buyer', 'user.id': id }, { $set: { 'user.name': 'Deleted account', 'user.phone': '', status: 'closed', closed_by: 'user', facts: '' } }),
+        db.collection('complaints').updateMany({ customer_id: id }, { $set: { customer_name: 'Deleted account', customer_phone: null } }),
+    ]);
 }

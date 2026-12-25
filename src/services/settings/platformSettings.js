@@ -30,12 +30,15 @@ import {
     offerTag,
     validateAppSettings, sendZohoEmail,
     RETURN_REASONS, FAULT_REASONS, RETURN_DEFAULTS, returnSettings, validateReturnSettings,
-    notifyCatalogue, notifySettings, validateNotifySettings } from '@oykloom/events';
+    notifyCatalogue, notifySettings, validateNotifySettings,
+    CONTROL_AREAS, NOTICE_LOOKS, NOTICE_PLACES, APP_SYSTEMS, PAY_WAYS, HOME_SECTIONS, HOME_ROWS, WEB_SECTIONS, CONTROL_LIMITS,
+    controlSettings, settledControl, validateControlSettings, controlChanges, liveBanners, livePromos, liveOffers } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
 import { testFirebaseKey } from '@oykloom/events/fcm';
 import { bus } from '../../events/bus.js';
 import Category from '../../models/products/category.js';
+import Admin from '../../models/admin/Admin.js';
 import { sendEmail } from '../messaging/email.js';
 import { aiSetup } from '../ai/ai.js';
 
@@ -86,7 +89,7 @@ async function publish(section, payload, version) {
  * keeps the Firebase key in Redis only) gets the settings again without staff saving them again.
  */
 export async function sendSavedSettings() {
-    const docs = await collection().find({ _id: { $in: ['fees', 'integrations', 'business', 'app', 'returns', 'notify'] } }).toArray();
+    const docs = await collection().find({ _id: { $in: ['fees', 'integrations', 'business', 'app', 'returns', 'notify', 'control'] } }).toArray();
     for (const d of docs) {
         if (d.version) await publish(d._id, d._id === 'integrations' ? { sealed: d.sealed || {} } : { values: d.values || {} }, d.version);
     }
@@ -177,6 +180,62 @@ export async function saveReturnSettings(input = {}, staffId = null) {
     return returnSettingsView();
 }
 
+// ─────────────────────────────── running the app and the website (packages/events control.js)
+
+const changeLog = () => mongoose.connection.db.collection('platform_changes');
+
+/** Written down for Admin ▸ App & website: who changed what the app or the website shows. */
+async function note(changes, staffId) {
+    if (changes.length) await changeLog().insertOne({ at: new Date(), by: staffId ? String(staffId) : null, changes });
+}
+
+async function latestChanges(limit = 30) {
+    const rows = await changeLog().find({}).sort({ at: -1 }).limit(limit).toArray();
+    const ids = [...new Set(rows.map((r) => r.by).filter((id) => mongoose.isValidObjectId(id)))];
+    const names = new Map((await Admin.find({ _id: { $in: ids } }, { name: 1 }).lean()).map((a) => [String(a._id), a.name]));
+    return rows.map((r) => ({ id: String(r._id), at: r.at, by: names.get(r.by) || 'Staff', changes: r.changes }));
+}
+
+/** How the parts of the app and website with a page of their own stand now. */
+async function elsewhere() {
+    const doc = await collection().findOne({ _id: 'app' });
+    const app = mergeAppSettings(doc?.values || {});
+    const payu = (await sealedNow()).sealed.payu;
+    const count = (all, live) => ({ all: all.length, live: live.length });
+    return {
+        banners: count(app.banners, liveBanners(app.banners)),
+        promos: count(app.promos, livePromos(app.promos)),
+        offers: count(app.offers, liveOffers(app.offers)),
+        faqs: app.pages?.faqs?.length || 0,
+        oyklane: Boolean(Object.keys(app.oyklane?.units || {}).length),
+        payu: (payu && openSettings(payu)?.mode) || 'off',
+        cafe_cod: getPolicy().cafe.cashOnDelivery,
+    };
+}
+
+/** Admin ▸ App & website. */
+export async function controlSettingsView() {
+    return {
+        values: settledControl(controlSettings()),
+        areas: CONTROL_AREAS, looks: NOTICE_LOOKS, places: NOTICE_PLACES, systems: APP_SYSTEMS, pay_ways: PAY_WAYS,
+        sections: HOME_SECTIONS, rows: HOME_ROWS, web: WEB_SECTIONS, limits: CONTROL_LIMITS,
+        categories: await categoryChoices(),
+        elsewhere: await elsewhere(),
+        changes: await latestChanges(),
+        ...await stamp('control'),
+    };
+}
+
+export async function saveControlSettings(input = {}, staffId = null) {
+    const before = settledControl(controlSettings());
+    const checked = validateControlSettings(input);
+    checked.values = settledControl(checked.values);
+    const changes = controlChanges(before, checked.values);
+    await saveWhole('control', checked, staffId);
+    await note(changes, staffId);
+    return controlSettingsView();
+}
+
 /** Admin ▸ Notifications: what goes where, and the automatic messages. */
 export const notifySettingsView = async () => ({ values: notifySettings(), ...notifyCatalogue(), ...await stamp('notify') });
 export async function saveNotifySettings(input = {}, staffId = null) {
@@ -240,6 +299,7 @@ export async function appSettingsView() {
 
 // The parts of the App section staff save from their own pages: the App page keeps the others as stored.
 const OWN_PARTS = ['promos', 'offers', 'banners', 'pages', 'oyklane'];
+const PART_NAMES = { promos: 'Promo cards', offers: 'Offers', banners: 'Banners', pages: 'FAQs and links', oyklane: 'Oyklane Ads codes' };
 const OBJECT_PARTS = ['pages', 'oyklane']; // the others are lists
 
 /**
@@ -268,6 +328,7 @@ export async function saveAppSettings(input = {}, staffId = null, parts = {}) {
     await syncer().save('app', values, version);
     await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
     await publish('app', { values }, version);
+    await note([`${Object.keys(parts).map((k) => PART_NAMES[k]).join(', ') || 'App tabs, names and colours'} saved`], staffId);
     for (const o of announce) {
         await bus.publish(EVENTS.BUYER_NOTICE, `offer:${o.id}`, {
             room: 'buyers',

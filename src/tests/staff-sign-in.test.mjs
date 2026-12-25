@@ -153,6 +153,13 @@ test('without ADMIN_PANEL_URL the console is the “admin.” website in the ser
 
 // ── the link
 
+test('the sign-in carries the person’s name, so every service writes down who did what', async () => {
+    await staff('asha@oykloom.test');
+    const { body } = await signIn('asha@oykloom.test', 'the first password');
+    const inside = JSON.parse(Buffer.from(body.data.token.split('.')[1], 'base64url').toString());
+    assert.equal(inside.name, 'Asha');
+});
+
 test('a link works once', async () => {
     await staff('asha@oykloom.test');
     const link = await linkByEmail('asha@oykloom.test');
