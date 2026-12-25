@@ -12,6 +12,8 @@ const { MongoMemoryServer } = createRequire(new URL('../../../../tests/e2e/packa
 const { getAttributes } = await import('../modules/admin/controllers/attributeController.js');
 const { getAttributeOptions } = await import('../modules/admin/controllers/attributeOptionController.js');
 const { getSubCategories } = await import('../modules/admin/controllers/categoryController.js');
+const { listProducts } = await import('../modules/admin/controllers/catalogAdminController.js');
+const { photo } = await import('@oykloom/events/photos');
 const { getAllSellers, getSellerProducts } = await import('../modules/admin/controllers/sellerController.js');
 const { getQueries } = await import('../modules/seller/controllers/supportController.js');
 const coll = (name) => mongoose.connection.db.collection(name);
@@ -36,6 +38,17 @@ after(async () => { await mongoose.disconnect(); await mongod?.stop(); });
 const ask = (handler, query = {}, params = {}) => new Promise((resolve) => {
     const res = { status: () => res, json: (body) => resolve(JSON.parse(JSON.stringify(body)).data) };
     handler({ query, params, user: { _id: seller } }, res);
+});
+
+test('Admin’s product list brings a tiny photo next to the original', async () => {
+    const image = 'https://media.test/p7.jpg';
+    await coll('productimages').insertOne({ product_id: 'P7', thumbnail_image: image });
+    Object.assign(process.env, { PHOTO_SECRET: 'only-for-this-test', PHOTO_BASE_URL: 'https://api.test.local/img' });
+    try {
+        const { products } = await ask(listProducts, { limit: '20' });
+        const [p7, p8] = ['P7', 'P8'].map((id) => products.find((p) => p.product_id === id));
+        assert.deepEqual([p7.image, p7.thumb, p8.image, p8.thumb], [image, photo(image, 160), null, null]);
+    } finally { delete process.env.PHOTO_SECRET; delete process.env.PHOTO_BASE_URL; }
 });
 
 test('nobody can ask for a million rows', () => {
