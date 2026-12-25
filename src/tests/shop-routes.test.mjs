@@ -186,3 +186,15 @@ test('more than 300 starter items go in too', async () => {
     const made = await ok(staff, 'POST', '/shops/onboard', { owner_name: 'Asha', shop_name: 'Asha Kirana', address: '4 Station Road', pincode: '110001', lat: 28.6, lng: 77.2, radius_km: 3, phone: '9000020002', starter_categories: [String(chips._id)] });
     assert.equal(made.starter_items.added, 320);
 });
+
+test('items still without a price come by category and name, small packs first, so a shop can walk along its shelf', async () => {
+    const ids = [
+        await card('Magic Masala Chips', { pack_size: '50 g' }),
+        await card('Neem Soap', { category_id: String(soap._id), brand: null, no_brand: true, pack_size: '75 g' }),
+        await card('Classic Salted Chips'),
+        await card('Magic Masala Chips', { pack_size: '125 g' }),
+    ];
+    await ok(shops[0].token, 'POST', '/shop/items/bulk', { items: ids.map((id) => ({ product_id: id, stock: 0 })) });
+    const { items } = await ok(shops[0].token, 'GET', '/shop/items?filter=price');
+    assert.deepEqual(items.map((i) => `${i.card.title} ${i.card.pack_size}`), ['Classic Salted Chips 52 g', 'Magic Masala Chips 50 g', 'Magic Masala Chips 125 g', 'Neem Soap 75 g']);
+});

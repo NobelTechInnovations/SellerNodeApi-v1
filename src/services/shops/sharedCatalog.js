@@ -630,8 +630,9 @@ export async function confirmOffers(sellerId, productIds = null) {
 export const STALE_DAYS = 7;
 
 /**
- * The shop's items with their cards. filter: all | price (none yet) | out (0 or
- * off) | low (1–5) | stale (not confirmed for STALE_DAYS) → { items, counts }
+ * The shop's items with their cards, the last changed first. filter: all | price (none
+ * yet; by category and name, as on a shelf) | out (0 or off) | low (1–5) | stale (not
+ * confirmed for STALE_DAYS) → { items, counts }
  */
 export async function shopItems(sellerId, { filter = 'all', q = '' } = {}) {
     const offers = await ShopOffer.find({ seller_id: sellerId }).sort({ updatedAt: -1 }).lean();
@@ -651,5 +652,10 @@ export async function shopItems(sellerId, { filter = 'all', q = '' } = {}) {
     const items = list
         .map((o) => ({ ...offerView(o), stale: isStale(o), card: cardOf.get(o.product_id) || null }))
         .filter((i) => !term || (i.card && (i.card.barcode === term || found(i.card))));
+    if (filter === 'price') {
+        const by = (i, key) => String(i.card?.[key] || '');
+        items.sort((a, b) => by(a, 'category').localeCompare(by(b, 'category')) || by(a, 'title').localeCompare(by(b, 'title'))
+            || sizeOf(by(a, 'pack_size')) - sizeOf(by(b, 'pack_size')));
+    }
     return { items, counts, stale_days: STALE_DAYS };
 }
