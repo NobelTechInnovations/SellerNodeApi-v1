@@ -1,6 +1,7 @@
 import Attribute from '../../../models/products/attribute.js';
 import AttributeOption from '../../../models/products/attributeOption.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
+import { pageOf } from '../../../utils/page.js';
 
 // Create attribute
 export const createAttribute = async (req, res) => {
@@ -26,9 +27,8 @@ export const createAttribute = async (req, res) => {
 // Get all attributes
 export const getAttributes = async (req, res) => {
     try {
-        const { page = 1, limit = 10 } = req.query;
-
-        const skip = (parseInt(page) - 1) * parseInt(limit);
+        // Admin's attribute and category pages ask for all of them.
+        const { page, limit, skip } = pageOf(req.query, { def: 10, max: 1000 });
 
         const attributesWithOptions = await Attribute.aggregate([
             {
@@ -38,7 +38,7 @@ export const getAttributes = async (req, res) => {
                 $skip: skip
             },
             {
-                $limit: parseInt(limit)
+                $limit: limit
             },
             {
                 $lookup: {
@@ -56,8 +56,8 @@ export const getAttributes = async (req, res) => {
             attributes: attributesWithOptions,
             pagination: {
                 total,
-                page: parseInt(page),
-                limit: parseInt(limit),
+                page,
+                limit,
                 pages: Math.ceil(total / limit)
             }
         });

@@ -1,6 +1,7 @@
 import SupportQuery from '../../../models/support/supportQuery.js';
 import { StatusCodes } from 'http-status-codes';
 import { ApiResponse } from '../../../utils/ApiResponse.js';
+import { pageOf } from '../../../utils/page.js';
 
 /**
  * Save a new support query from seller
@@ -66,7 +67,8 @@ export const saveQuery = async (req, res) => {
 export const getQueries = async (req, res) => {
   try {
     const sellerId = req.user._id;
-    const { status, page = 1, limit = 10 } = req.query;
+    const { status } = req.query;
+    const { page, limit, skip } = pageOf(req.query, { def: 10 });
     
     // Build query object
     const query = { sellerId };
@@ -76,14 +78,11 @@ export const getQueries = async (req, res) => {
       query.status = status;
     }
     
-    // Calculate pagination
-    const skip = (parseInt(page) - 1) * parseInt(limit);
-    
     // Find queries with pagination
     const queries = await SupportQuery.find(query)
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
       
     // Get total count for pagination
     const total = await SupportQuery.countDocuments(query);
@@ -98,9 +97,9 @@ export const getQueries = async (req, res) => {
           queries,
           pagination: {
             total,
-            page: parseInt(page),
-            limit: parseInt(limit),
-            totalPages: Math.ceil(total / parseInt(limit))
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit)
           }
         }
       ));

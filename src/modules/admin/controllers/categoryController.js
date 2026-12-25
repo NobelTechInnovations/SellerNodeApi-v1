@@ -2,6 +2,7 @@ import Category from '../../../models/products/category.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import Attribute from '../../../models/products/attribute.js';
 import CategoryAttribute from '../../../models/products/categoryAttribute.js';
+import { pageOf } from '../../../utils/page.js';
 
 // Create category
 export const createCategory = async (req, res) => {
@@ -113,7 +114,8 @@ export const getCategory = async (req, res) => {
 export const getSubCategories = async (req, res) => {
     try {
         const { parent_id } = req.params;
-        const { page = 1, limit = 10, status } = req.query;
+        const { status } = req.query;
+        const { page, limit, skip } = pageOf(req.query, { def: 10 });
         
         // First, get the parent category to verify it exists
         const parentCategory = await Category.findById(parent_id);
@@ -128,8 +130,8 @@ export const getSubCategories = async (req, res) => {
         // Get immediate subcategories
         const subCategories = await Category.find(query)
             .sort({ createdAt: -1 })
-            .skip((page - 1) * limit)
-            .limit(parseInt(limit));
+            .skip(skip)
+            .limit(limit);
 
         // Get total count for pagination
         const total = await Category.countDocuments(query);
@@ -143,8 +145,8 @@ export const getSubCategories = async (req, res) => {
             categories: categoriesWithSubs,
             pagination: {
                 total,
-                page: parseInt(page),
-                limit: parseInt(limit),
+                page,
+                limit,
                 pages: Math.ceil(total / limit)
             }
         });
