@@ -52,7 +52,7 @@ async function returnsNotAnswered(r, now) {
 async function stockRunningOut(r, now) {
     const low = { stock: { $gte: Math.min(1, r.at_most), $lte: r.at_most }, updatedAt: { $gte: new Date(now - DAY - HOUR) } };
     const [offers, options, metas] = await Promise.all([
-        ShopOffer.find({ ...low, active: true }, { seller_id: 1, product_id: 1 }).limit(MANY).lean(),
+        ShopOffer.find({ ...low, active: true, price: { $gt: 0 } }, { seller_id: 1, product_id: 1 }).limit(MANY).lean(),
         ProductCombination.find(low, { product_id: 1 }).limit(MANY).lean(),
         ProductMeta.find(low, { product_id: 1 }).limit(MANY).lean(),
     ]);

@@ -1,5 +1,5 @@
 import {
-    ShopError, sharedCards, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
+    ShopError, sharedCards, shopCategories, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
 import { answering } from '../../../services/shops/shopError.js';
 import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability.js';
@@ -20,9 +20,12 @@ export const putOpen = handle(async (req) => {
     if (!r.ok) throw new ShopError(r.error, 409);
     return shopStatus(me(req));
 });
-// GET /catalog?q=&barcode=&category_id=&page= → Oykloom's shared items, with my price if I have it
+// GET /categories → what there is to browse, with how many items and how many of them I have
+export const getCategories = handle((req) => shopCategories(me(req)));
+// GET /catalog?q=&barcode=&category_id=&starter=1&hide_mine=1&sort=title&page= → Oykloom's shared items, with my price if I have it
 export const getCatalog = handle((req) => sharedCards({
-    q: req.query.q, barcode: req.query.barcode, categoryId: req.query.category_id, page: req.query.page, limit: req.query.limit, sellerId: me(req),
+    q: req.query.q, barcode: req.query.barcode, categoryId: req.query.category_id, starter: req.query.starter, hideMine: req.query.hide_mine === '1',
+    sort: req.query.sort, page: req.query.page, limit: req.query.limit, sellerId: me(req),
 }));
 // GET /items?filter=all|out|low|stale&q=
 export const getItems = handle((req) => shopItems(me(req), { filter: req.query.filter, q: req.query.q }));

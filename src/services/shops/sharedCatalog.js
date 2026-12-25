@@ -168,6 +168,8 @@ export async function addSharedCard(body, { status = 'published', requestedBy = 
             ProductImage.deleteMany({ product_id: id }),
         ]);
         throw err;
+    } finally {
+        forgetNames();
     }
     return id;
 }
@@ -230,6 +232,7 @@ export async function updateSharedCard(productId, body) {
             : ProductImage.deleteMany({ product_id: productId }));
     }
     await Promise.all(ops);
+    forgetNames();
     return (await sharedCards({ ids: [productId] }))[0];
 }
 
@@ -237,6 +240,36 @@ export async function updateSharedCard(productId, body) {
 function sizeOf(pack) {
     const m = /(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|l|ltr|litre)?\b/i.exec(String(pack || ''));
     return m ? Number(m[1] || 1) * Number(m[2]) * (m[3] ? 1000 : 1) : 0;
+}
+
+/** (words) → is every word somewhere in this card's name or brand? "lays masala" finds "Lay's Magic Masala". */
+function finder(term) {
+    const words = term.split(' ').map((w) => new RegExp(escapeRe(w).replace(/['’‘]/g, "['’‘]?").replace(/s$/i, "['’‘]?s"), 'i'));
+    return (c) => words.every((w) => w.test(`${c.title} ${c.brand || ''}`));
+}
+
+// Searching and sorting look at the names of all cards: read once a minute, and again after a change here.
+let names = null;
+const forgetNames = () => { names = null; };
+/** → Map(product_id → { title, brand, size }) */
+function cardNames() {
+    if (names && names.until > Date.now()) return names.cards;
+    const cards = (async () => {
+        const all = await Product.find({ catalog: 'shared', deleted_at: null }, { product_id: 1, brand: 1, pack_size: 1 }).lean();
+        const titled = new Map((await ProductDescription.find({ product_id: { $in: all.map((p) => p.product_id) } }, { product_id: 1, title: 1 }).lean()).map((t) => [t.product_id, t.title]));
+        return new Map(all.map((p) => [p.product_id, { title: titled.get(p.product_id) || '', brand: p.brand || '', size: sizeOf(p.pack_size) }]));
+    })();
+    const mine = { until: Date.now() + 60 * 1000, cards };
+    names = mine;
+    cards.catch(() => { if (names === mine) names = null; });
+    return cards;
+}
+
+/** (category) → the neutral drawing for its items without a photo: its own, or the nearest one above. */
+async function drawingFinder(categories) {
+    const above = await Category.find({ _id: { $in: categories.filter((c) => !c.stand_in).flatMap((c) => c.ancestors || []) } }, { stand_in: 1 }).lean();
+    const has = new Map(above.map((c) => [String(c._id), c.stand_in]));
+    return (c) => c?.stand_in || (c?.ancestors || []).map((id) => has.get(String(id))).findLast(Boolean) || null;
 }
 
 /** The middle of a list of numbers, or null. */
@@ -283,11 +316,8 @@ export async function sharedCards({
     if (term && !barcode) {
         if (BARCODE.test(term)) filter.barcode = term;
         else {
-            // Every word somewhere in the name or the brand: "lays masala" finds "Lay's Magic Masala".
-            const words = term.split(' ').map((w) => new RegExp(escapeRe(w).replace(/['’‘]/g, "['’‘]?").replace(/s$/i, "['’‘]?s"), 'i'));
-            const all = await Product.find({ catalog: 'shared', deleted_at: null }, { product_id: 1, brand: 1 }).lean();
-            const titled = new Map((await ProductDescription.find({ product_id: { $in: all.map((p) => p.product_id) } }, { product_id: 1, title: 1 }).lean()).map((t) => [t.product_id, t.title]));
-            only.push({ $in: all.filter((p) => words.every((w) => w.test(`${titled.get(p.product_id) || ''} ${p.brand || ''}`))).map((p) => p.product_id) });
+            const found = finder(term);
+            only.push({ $in: [...await cardNames()].filter(([, c]) => found(c)).map(([id]) => id) });
         }
     }
     if (only.length) filter.$and = only.map((c) => ({ product_id: c }));
@@ -295,9 +325,10 @@ export async function sharedCards({
     const pg = Math.max(Number(page) || 1, 1);
     let order = null;
     if (!ids && sort === 'title') {
-        const all = await Product.find(filter, { product_id: 1, pack_size: 1 }).lean();
-        const titled = new Map((await ProductDescription.find({ product_id: { $in: all.map((p) => p.product_id) } }, { product_id: 1, title: 1 }).lean()).map((t) => [t.product_id, t.title]));
-        order = all.map((p) => ({ id: p.product_id, title: titled.get(p.product_id) || '', size: sizeOf(p.pack_size) }))
+        const all = await Product.find(filter, { product_id: 1 }).lean();
+        let known = await cardNames();
+        if (all.some((p) => !known.has(p.product_id))) { forgetNames(); known = await cardNames(); }
+        order = all.map((p) => ({ id: p.product_id, title: '', size: 0, ...known.get(p.product_id) }))
             .sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }) || a.size - b.size)
             .map((x) => x.id);
     }
@@ -316,9 +347,10 @@ export async function sharedCards({
         ProductImage.find({ product_id: { $in: pids } }, { product_id: 1, thumbnail_image: 1, credit: 1 }).lean(),
         ShopOffer.find({ product_id: { $in: pids } }, { product_id: 1, seller_id: 1, mrp: 1, mrp_odd: 1, active: 1, stock: 1, price: 1 }).lean(),
         sellerId ? ShopOffer.find({ seller_id: sellerId, product_id: { $in: pids } }).lean() : [],
-        Category.find({ _id: { $in: products.map((p) => p.category_id).filter(Boolean) } }, { name: 1 }).lean(),
+        Category.find({ _id: { $in: products.map((p) => p.category_id).filter(Boolean) } }, { name: 1, stand_in: 1, ancestors: 1 }).lean(),
     ]);
-    const categoryName = new Map(cats.map((x) => [String(x._id), x.name]));
+    const drawingOf = await drawingFinder(cats);
+    const categoryOf = new Map(cats.map((x) => [String(x._id), x]));
     const kinds = sellerId ? new Map() : await brandKinds(products.map((p) => p.brand));
     const by = (rows) => new Map(rows.map((r) => [r.product_id, r]));
     const t = by(titles); const pr = by(prices); const im = by(images); const my = by(mine);
@@ -326,7 +358,8 @@ export async function sharedCards({
     const cards = products.map((p) => {
         const shops = sold.get(p.product_id) || [];
         const cardMrp = p.loose ? null : dec(pr.get(p.product_id)?.mrp);
-        const category = categoryName.get(String(p.category_id)) || null;
+        const category = categoryOf.get(String(p.category_id))?.name || null;
+        const image = im.get(p.product_id)?.thumbnail_image || null;
         return {
             product_id: p.product_id,
             title: t.get(p.product_id)?.title || p.product_id,
@@ -338,7 +371,8 @@ export async function sharedCards({
             needs_mrp: !p.loose && cardMrp === null, // each shop types the MRP of its own pack
             mrp_typed: !p.loose && cardMrp === null ? typedBy(shops, sellerId) : null,
             barcode: p.barcode || null,
-            image: im.get(p.product_id)?.thumbnail_image || null,
+            image,
+            drawing: image ? null : drawingOf(categoryOf.get(String(p.category_id))), // stands in for the missing photo
             photo_credit: im.get(p.product_id)?.credit || null,
             category_id: p.category_id || null,
             category,
@@ -383,8 +417,10 @@ export async function shopCategories(sellerId = null) {
         n.mine += mine.has(c.product_id) ? 1 : 0;
         count.set(String(c.category_id), n);
     }
-    const own = await Category.find({ _id: { $in: [...count.keys()].filter(mongoose.isValidObjectId) } }, { name: 1, parent: 1, ancestors: 1, image: 1, sort_order: 1 }).lean();
-    const above = await Category.find({ _id: { $in: own.flatMap((c) => c.ancestors || []) } }, { name: 1, image: 1, sort_order: 1 }).lean();
+    const own = await Category.find({ _id: { $in: [...count.keys()].filter(mongoose.isValidObjectId) } }, { name: 1, parent: 1, ancestors: 1, image: 1, stand_in: 1, sort_order: 1 }).lean();
+    const above = await Category.find({ _id: { $in: own.flatMap((c) => c.ancestors || []) } }, { name: 1, ancestors: 1, image: 1, stand_in: 1, sort_order: 1 }).lean();
+    const drawingOf = await drawingFinder([...own, ...above]);
+    const picture = (c) => c.image || drawingOf(c);
     const aboveOf = new Map(above.map((c) => [String(c._id), c]));
     const groups = new Map();
     for (const c of own) {
@@ -392,17 +428,20 @@ export async function shopCategories(sellerId = null) {
         const g = parent || c;
         const root = aboveOf.get(String((c.ancestors || [])[0])) || g;
         if (!groups.has(String(g._id))) {
-            groups.set(String(g._id), { id: String(g._id), name: g.name, image: g.image || null, items: 0, mine: 0, children: [], order: [root.sort_order || 0, g.sort_order || 0] });
+            groups.set(String(g._id), { id: String(g._id), name: g.name, image: picture(g), items: 0, mine: 0, children: [], order: [root.sort_order || 0, g.sort_order || 0] });
         }
         const at = groups.get(String(g._id));
         const n = count.get(String(c._id));
         at.items += n.items;
         at.mine += n.mine;
-        if (parent) at.children.push({ id: String(c._id), name: c.name, image: c.image || null, ...n, order: [c.sort_order || 0] });
+        if (parent) at.children.push({ id: String(c._id), name: c.name, image: picture(c), ...n, order: [c.sort_order || 0] });
     }
     const inOrder = (a, b) => a.order.reduce((d, x, i) => d || x - b.order[i], 0) || a.name.localeCompare(b.name);
     const clean = ({ order, ...c }) => c;
-    return [...groups.values()].sort(inOrder).map((g) => clean({ ...g, children: g.children.sort(inOrder).map(clean) }));
+    return [...groups.values()].sort(inOrder).map((g) => {
+        const children = g.children.sort(inOrder).map(clean);
+        return clean({ ...g, image: g.image || children.find((c) => c.image)?.image || null, children });
+    });
 }
 
 export function offerView(o) {
@@ -596,9 +635,10 @@ export async function shopItems(sellerId, { filter = 'all', q = '' } = {}) {
     const list = pick ? offers.filter(pick) : offers;
     const cards = list.length ? await sharedCards({ ids: list.map((o) => o.product_id) }) : [];
     const cardOf = new Map(cards.map((c) => [c.product_id, c]));
-    const term = text(q, 60).toLowerCase();
+    const term = text(q, 60);
+    const found = finder(term);
     const items = list
         .map((o) => ({ ...offerView(o), stale: isStale(o), card: cardOf.get(o.product_id) || null }))
-        .filter((i) => !term || [i.card?.title, i.card?.brand, i.card?.barcode].some((v) => String(v || '').toLowerCase().includes(term)));
+        .filter((i) => !term || (i.card && (i.card.barcode === term || found(i.card))));
     return { items, counts, stale_days: STALE_DAYS };
 }
