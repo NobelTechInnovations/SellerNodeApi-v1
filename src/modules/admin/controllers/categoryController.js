@@ -134,16 +134,9 @@ export const getSubCategories = async (req, res) => {
         // Get total count for pagination
         const total = await Category.countDocuments(query);
 
-        // For each subcategory, get its subcategories recursively
-        const categoriesWithSubs = await Promise.all(
-            subCategories.map(async (category) => {
-                const subSubCategories = await Category.find({ parent: category._id });
-                return {
-                    ...category.toObject(),
-                    subcategories: subSubCategories
-                };
-            })
-        );
+        // What is below each of them, with one question for all
+        const below = Map.groupBy(await Category.find({ parent: { $in: subCategories.map((c) => c._id) } }), (c) => String(c.parent));
+        const categoriesWithSubs = subCategories.map((category) => ({ ...category.toObject(), subcategories: below.get(String(category._id)) || [] }));
 
         return sendSuccess(res, 'Subcategories retrieved successfully', {
             parent: parentCategory,

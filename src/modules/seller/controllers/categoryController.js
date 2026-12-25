@@ -1,6 +1,9 @@
 import Category from '../../../models/products/category.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 
+/** Those of these categories that have something below them. */
+const withChildren = async (categories) => new Set((await Category.distinct('parent', { parent: { $in: categories.map((c) => c._id) } })).map(String));
+
 // Top-level categories only
 export const getCategories = async (req, res) => {
     try {
@@ -8,15 +11,8 @@ export const getCategories = async (req, res) => {
         .sort({ sort_order: 1, name: 1 })
         .lean();
   
-      const categoriesWithChildFlag = await Promise.all(
-        masterCategories.map(async (category) => {
-          const hasChildren = await Category.exists({ parent: category._id });
-          return {
-            ...category,
-            hasChildren: !!hasChildren
-          };
-        })
-      );
+      const parents = await withChildren(masterCategories);
+      const categoriesWithChildFlag = masterCategories.map((category) => ({ ...category, hasChildren: parents.has(String(category._id)) }));
   
       return sendSuccess(res, 'Master categories retrieved successfully', {
         categories: categoriesWithChildFlag
@@ -43,15 +39,8 @@ export const getSubCategories = async (req, res) => {
       const subCategories = await Category.find({ parent: category_id, status: { $ne: 'inactive' } }).sort({ sort_order: 1, name: 1 });
   
       // Get subcategories with nested child flag
-      const categoriesWithSubs = await Promise.all(
-        subCategories.map(async (category) => {
-          const hasChildren = await Category.exists({ parent: category._id });
-          return {
-            ...category.toObject(),
-            hasChildren: !!hasChildren, // true if child categories exist
-          };
-        })
-      );
+      const parents = await withChildren(subCategories);
+      const categoriesWithSubs = subCategories.map((category) => ({ ...category.toObject(), hasChildren: parents.has(String(category._id)) }));
   
       return sendSuccess(res, 'Subcategories retrieved successfully', {
         parent: parentCategory,
