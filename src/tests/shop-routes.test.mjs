@@ -87,6 +87,7 @@ test('a shop browses one category by name, without what it has, or only everyday
     assert.deepEqual(await of(`category_id=${snacks._id}&sort=title`), ['Classic Salted Chips', 'Magic Masala Chips', 'Tangy Tomato Chips']);
     assert.deepEqual(await of(`category_id=${snacks._id}&sort=title&hide_mine=1`), ['Classic Salted Chips', 'Magic Masala Chips']);
     assert.deepEqual(await of('starter=1&sort=title&hide_mine=1'), ['Magic Masala Chips', 'Neem Soap']);
+    assert.deepEqual(await of(`category_id=${snacks._id}&sort=everyday`), ['Magic Masala Chips', 'Tangy Tomato Chips', 'Classic Salted Chips'], 'everyday items first');
 });
 
 test('an item without a photo comes with the drawing of its category, or of the section above', async () => {
@@ -148,4 +149,14 @@ test('a shop finds an item in its own list by any words of its name or brand', a
     assert.deepEqual(await find('lays masala'), ['Magic Masala Chips']);
     assert.deepEqual(await find('8901491101837'), ['Classic Salted Chips']);
     assert.deepEqual(await find('soap'), []);
+});
+
+test('ticking an item the shop already has says so, and its numbers stay', async () => {
+    const id = await card('Classic Salted Chips');
+    await ok(shops[0].token, 'POST', '/shop/items', { product_id: id, mrp: 20, price: 19, stock: 7 });
+    const got = await ok(shops[0].token, 'POST', '/shop/items/bulk', { items: [{ product_id: id, stock: 0 }] });
+    assert.equal(got.added, 0);
+    assert.equal(got.skipped[0].code, 'have');
+    const { items } = await ok(shops[0].token, 'GET', '/shop/items');
+    assert.deepEqual([items[0].price, items[0].stock], [19, 7]);
 });

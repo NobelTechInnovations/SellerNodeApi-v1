@@ -286,7 +286,7 @@ function middleOf(list) {
  *   sellerId: adds my_offer for that shop; hideMine: without the items it has
  *   starter: only everyday items; photo 'none': without a photo
  *   mrp 'odd': a shop typed an MRP far from the others; 'none': no MRP on a packed card
- *   sort: 'new' (newest first) or 'title' (names in order, small packs first)
+ *   sort: 'new' (newest first), 'title' (names in order, small packs first) or 'everyday' (the same, everyday items on top)
  */
 export async function sharedCards({
     q = '', barcode = null, status = 'published', categoryId = null, ids = null, sellerId = null, hideMine = false,
@@ -324,12 +324,13 @@ export async function sharedCards({
     const lim = Math.min(Math.max(Number(limit) || 30, 1), 100);
     const pg = Math.max(Number(page) || 1, 1);
     let order = null;
-    if (!ids && sort === 'title') {
-        const all = await Product.find(filter, { product_id: 1 }).lean();
+    if (!ids && ['title', 'everyday'].includes(sort)) {
+        const all = await Product.find(filter, { product_id: 1, starter: 1 }).lean();
         let known = await cardNames();
         if (all.some((p) => !known.has(p.product_id))) { forgetNames(); known = await cardNames(); }
-        order = all.map((p) => ({ id: p.product_id, title: '', size: 0, ...known.get(p.product_id) }))
-            .sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }) || a.size - b.size)
+        const late = (p) => (sort === 'everyday' && !p.starter ? 1 : 0);
+        order = all.map((p) => ({ id: p.product_id, late: late(p), title: '', size: 0, ...known.get(p.product_id) }))
+            .sort((a, b) => a.late - b.late || a.title.localeCompare(b.title, 'en', { sensitivity: 'base', numeric: true }) || a.size - b.size)
             .map((x) => x.id);
     }
     const shown = order && order.slice((pg - 1) * lim, pg * lim);
@@ -560,7 +561,7 @@ export async function addOffers(sellerId, items = [], { by = 'seller' } = {}) {
         const item = typeof it === 'string' ? { product_id: it } : (it || {});
         try {
             // Ticked again without any number: the shop keeps the price and quantity it has.
-            if (have.has(item.product_id) && !given(item.price) && !given(item.mrp) && !Number(item.stock)) { skipped.push({ product_id: item.product_id, error: 'Already in the shop' }); continue; }
+            if (have.has(item.product_id) && !given(item.price) && !given(item.mrp) && !Number(item.stock)) { skipped.push({ product_id: item.product_id, code: 'have', error: 'Already in the shop' }); continue; }
             await addOffer(sellerId, item, { by });
             added += 1;
         } catch (err) {
