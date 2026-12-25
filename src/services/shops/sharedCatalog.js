@@ -397,6 +397,13 @@ export async function sharedCards({
     return { cards, total, page: pg, limit: lim };
 }
 
+/** The everyday items of these categories and everything under them. → product ids */
+export async function everydayItems(categoryIds = []) {
+    const ids = categoryIds.filter(mongoose.isValidObjectId);
+    const all = await Category.distinct('_id', { $or: [{ _id: { $in: ids } }, { ancestors: { $in: ids } }] });
+    return Product.distinct('product_id', { catalog: 'shared', deleted_at: null, status: 'published', starter: true, category_id: { $in: all } });
+}
+
 /** What shops typed as this pack's MRP, without the ones staff still have to look at → { low, middle, high, shops } or null */
 function typedBy(offers, exceptSeller = null) {
     const list = offers.filter((o) => o.mrp > 0 && !o.mrp_odd && String(o.seller_id) !== String(exceptSeller)).map((o) => o.mrp);
@@ -406,15 +413,16 @@ function typedBy(offers, exceptSeller = null) {
 /**
  * The categories a shop can browse: only those with published items. A card's own
  * category sits under its parent ("Snacks & Namkeen" ▸ "Chips & Crisps").
- * → [{ id, name, image, items, mine, children: [the same] }]
+ * → [{ id, name, image, items, everyday, mine, children: [the same] }]
  */
 export async function shopCategories(sellerId = null) {
-    const cards = await Product.find({ catalog: 'shared', deleted_at: null, status: 'published' }, { product_id: 1, category_id: 1 }).lean();
+    const cards = await Product.find({ catalog: 'shared', deleted_at: null, status: 'published' }, { product_id: 1, category_id: 1, starter: 1 }).lean();
     const mine = new Set(sellerId ? await ShopOffer.distinct('product_id', { seller_id: sellerId }) : []);
     const count = new Map();
     for (const c of cards) {
-        const n = count.get(String(c.category_id)) || { items: 0, mine: 0 };
+        const n = count.get(String(c.category_id)) || { items: 0, everyday: 0, mine: 0 };
         n.items += 1;
+        n.everyday += c.starter ? 1 : 0;
         n.mine += mine.has(c.product_id) ? 1 : 0;
         count.set(String(c.category_id), n);
     }
@@ -429,11 +437,12 @@ export async function shopCategories(sellerId = null) {
         const g = parent || c;
         const root = aboveOf.get(String((c.ancestors || [])[0])) || g;
         if (!groups.has(String(g._id))) {
-            groups.set(String(g._id), { id: String(g._id), name: g.name, image: picture(g), items: 0, mine: 0, children: [], order: [root.sort_order || 0, g.sort_order || 0] });
+            groups.set(String(g._id), { id: String(g._id), name: g.name, image: picture(g), items: 0, everyday: 0, mine: 0, children: [], order: [root.sort_order || 0, g.sort_order || 0] });
         }
         const at = groups.get(String(g._id));
         const n = count.get(String(c._id));
         at.items += n.items;
+        at.everyday += n.everyday;
         at.mine += n.mine;
         if (parent) at.children.push({ id: String(c._id), name: c.name, image: picture(c), ...n, order: [c.sort_order || 0] });
     }
@@ -489,6 +498,7 @@ function checkStock(stock) {
     return n;
 }
 
+export const AT_ONCE = 300; // items in one addOffers
 const FAR = 0.3; // an MRP this much above or below the other shops' middle one is worth a second look
 /** Is this MRP far from what the other shops typed? Asks the shop to check its pack first (code 'check_mrp'); once it did → true. */
 async function farFromOthers(sellerId, productId, mrp, checked) {
@@ -553,7 +563,7 @@ export async function addOffer(sellerId, { product_id: productId, stock = 0, ...
  */
 export async function addOffers(sellerId, items = [], { by = 'seller' } = {}) {
     if (!Array.isArray(items) || !items.length) throw new ShopError('Choose at least one item');
-    if (items.length > 300) throw new ShopError('At most 300 items at a time');
+    if (items.length > AT_ONCE) throw new ShopError(`At most ${AT_ONCE} items at a time`);
     let added = 0;
     const skipped = [];
     const have = new Set(await ShopOffer.distinct('product_id', { seller_id: sellerId, product_id: { $in: items.map((it) => String(it?.product_id ?? it)) } }));

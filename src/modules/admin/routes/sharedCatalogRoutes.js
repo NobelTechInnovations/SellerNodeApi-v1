@@ -1,7 +1,7 @@
 import express from 'express';
 import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
 import {
-    listCards, createCard, updateCard, cardShops, postOnboard, getShop, putShopOpen, postShopItems, patchShopItem, deleteShopItem,
+    listCards, listCategories, createCard, updateCard, cardShops, postOnboard, getShop, putShopOpen, postShopItems, patchShopItem, deleteShopItem,
 } from '../controllers/sharedCatalogController.js';
 
 const STAFF = ['super_admin', 'admin', 'manager'];
@@ -10,6 +10,7 @@ const STAFF = ['super_admin', 'admin', 'manager'];
 export const sharedCatalogRoutes = express.Router();
 sharedCatalogRoutes.use(adminAuth);
 sharedCatalogRoutes.get('/', listCards);
+sharedCatalogRoutes.get('/categories', listCategories);
 sharedCatalogRoutes.post('/', requireAdminRole(...STAFF), createCard);
 sharedCatalogRoutes.patch('/:productId', requireAdminRole(...STAFF), updateCard);
 sharedCatalogRoutes.get('/:productId/shops', cardShops);

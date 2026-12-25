@@ -160,3 +160,29 @@ test('ticking an item the shop already has says so, and its numbers stay', async
     const { items } = await ok(shops[0].token, 'GET', '/shop/items');
     assert.deepEqual([items[0].price, items[0].stock], [19, 7]);
 });
+
+test('staff sign up a shop with the everyday items of whole sections', async () => {
+    const { decideBrand: decide } = await import('../services/catalog/brandRules.js');
+    await decide('Parle', { kind: 'open' });
+    await card('Magic Masala Chips', { starter: true });
+    await card('Classic Salted Chips');
+    await card('Neem Soap', { category_id: String(soap._id), brand: null, no_brand: true, starter: true });
+    const own = await card('Tangy Tomato Chips', { starter: true });
+    const cats = await ok(staff, 'GET', '/shared-catalog/categories');
+    assert.deepEqual(cats.map((c) => [c.name, c.items, c.everyday]), [['Household', 1, 1], ['Snacks & Namkeen', 3, 2]]);
+
+    const shop = { owner_name: 'Asha', shop_name: 'Asha Kirana', address: '4 Station Road', pincode: '110001', lat: 28.6, lng: 77.2, radius_km: 3 };
+    const made = await ok(staff, 'POST', '/shops/onboard', { ...shop, phone: '9000020001', starter_categories: [String(snacks._id)], product_ids: [own] });
+    assert.deepEqual([made.starter_items.added, made.starter_items.skipped], [2, []], 'an item that is in both lists counts once');
+    const { items } = await ok(staff, 'GET', `/shops/${made.seller_id}`);
+    assert.deepEqual(items.map((i) => i.card.title).sort(), ['Magic Masala Chips', 'Tangy Tomato Chips']);
+    assert.ok(items.every((i) => i.needs_price), 'on its list, not on sale before it has a price');
+});
+
+test('more than 300 starter items go in too', async () => {
+    const { default: Product } = await import('../models/products/product.js');
+    const ids = Array.from({ length: 320 }, (_, i) => `many-${i}`);
+    await Product.collection.insertMany(ids.map((id) => ({ product_id: id, unified_sku: id, slug: id, slug_hash: id, catalog: 'shared', status: 'published', deleted_at: null, starter: true, category_id: chips._id, pack_size: '50 g', brand: "Lay's" })));
+    const made = await ok(staff, 'POST', '/shops/onboard', { owner_name: 'Asha', shop_name: 'Asha Kirana', address: '4 Station Road', pincode: '110001', lat: 28.6, lng: 77.2, radius_km: 3, phone: '9000020002', starter_categories: [String(chips._id)] });
+    assert.equal(made.starter_items.added, 320);
+});

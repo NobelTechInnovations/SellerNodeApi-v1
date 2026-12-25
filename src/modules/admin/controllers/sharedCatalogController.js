@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import {
-    ShopError, sharedCards, createSharedCard, updateSharedCard, addOffers, updateOffer, removeOffer, shopItems,
+    ShopError, sharedCards, shopCategories, createSharedCard, updateSharedCard, addOffers, updateOffer, removeOffer, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
 import { answering } from '../../../services/shops/shopError.js';
 import { onboardShop } from '../../../services/shops/shopOnboarding.js';
@@ -24,6 +24,8 @@ export const listCards = handle((req) => sharedCards({
     q: req.query.q, barcode: req.query.barcode, status: req.query.status || 'all', categoryId: req.query.category_id,
     photo: req.query.photo, mrp: req.query.mrp, starter: req.query.starter, sort: req.query.sort, page: req.query.page, limit: req.query.limit,
 }));
+// GET /shared-catalog/categories → the sections with live items, how many, and how many of them are everyday items
+export const listCategories = handle(() => shopCategories());
 // POST /shared-catalog { title, brand | no_brand, pack_size, loose?, mrp?, mrp_source?, barcode, category_id, image_url, description, weight_g, starter?, status? }
 export const createCard = handle((req) => createSharedCard(req.body || {}, { status: req.body?.status === 'draft' ? 'draft' : 'published' }), 201);
 // PATCH /shared-catalog/:productId
@@ -39,7 +41,7 @@ export const cardShops = handle(async (req) => {
     }));
 });
 
-// POST /shops/onboard
+// POST /shops/onboard { owner_name, phone, shop_name, address, pincode, lat, lng, radius_km, id_type?, id_number?, product_ids?, starter_categories? }
 export const postOnboard = handle((req) => onboardShop(req.body || {}, req.admin), 201);
 // GET /shops/:sellerId → status and items
 export const getShop = handle(async (req) => {
