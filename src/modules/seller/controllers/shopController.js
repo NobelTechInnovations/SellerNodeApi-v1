@@ -1,5 +1,5 @@
 import {
-    ShopError, sharedCards, shopCategories, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
+    ShopError, sharedCards, shopCategories, departments, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
 import { answering } from '../../../services/shops/shopError.js';
 import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability.js';
@@ -22,6 +22,8 @@ export const putOpen = handle(async (req) => {
 });
 // GET /categories → what there is to browse, with how many items and how many of them I have
 export const getCategories = handle((req) => shopCategories(me(req)));
+// GET /departments → where a suggested item can belong when none of those categories fits
+export const getDepartments = handle(() => departments());
 // GET /catalog?q=&barcode=&category_id=&starter=1&hide_mine=1&sort=title&page= → Oykloom's shared items, with my price if I have it
 export const getCatalog = handle((req) => sharedCards({
     q: req.query.q, barcode: req.query.barcode, categoryId: req.query.category_id, starter: req.query.starter, hideMine: req.query.hide_mine === '1',

@@ -77,6 +77,21 @@ test('a shop sees the categories with how many items each has, and how many it h
     assert.equal(got[0].image, 'https://files.example.test/soap.webp', 'a section without a drawing shows its first category’s');
 });
 
+test('a shop can suggest an item of a kind the list doesn’t have yet', async () => {
+    const root = (more) => Category.create({ status: 'active', slug: more.name.toLowerCase(), ...more });
+    await root({ name: 'Books', sort_order: 9 });
+    await root({ name: 'Fashion', sort_order: 5 });
+    await root({ name: 'Toys', status: 'inactive' });
+    assert.deepEqual(await ok(shops[0].token, 'GET', '/shop/categories'), [], 'nothing to browse yet');
+    const departments = await ok(shops[0].token, 'GET', '/shop/departments');
+    assert.deepEqual(departments.map((d) => d.name), ['Grocery', 'Fashion', 'Books']);
+    await ok(shops[0].token, 'POST', '/shop/suggest', { title: 'Black umbrella', no_brand: true, pack_size: '1 pc', category_id: departments[1].id });
+    const { cards } = await ok(staff, 'GET', '/shared-catalog?status=in-review');
+    assert.deepEqual(cards.map((c) => [c.title, c.category]), [['Black umbrella', 'Fashion']]);
+    const moved = await ok(staff, 'PATCH', `/shared-catalog/${cards[0].product_id}`, { category_id: String(soap._id), status: 'published' });
+    assert.deepEqual([moved.category, moved.status], ['Soap', 'published'], 'staff put it in the right place');
+});
+
 test('a shop browses one category by name, without what it has, or only everyday items', async () => {
     const a = await card('Tangy Tomato Chips', { starter: true });
     await card('Magic Masala Chips', { starter: true });

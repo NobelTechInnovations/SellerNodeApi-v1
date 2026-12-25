@@ -454,6 +454,12 @@ export async function shopCategories(sellerId = null) {
     });
 }
 
+/** Every department, for suggesting an item of a kind the list doesn't have yet: staff put it in the right category. */
+export async function departments() {
+    const roots = await Category.find({ parent: null, status: { $ne: 'inactive' } }, { name: 1 }).sort({ sort_order: 1, name: 1 }).lean();
+    return roots.map((c) => ({ id: String(c._id), name: c.name }));
+}
+
 export function offerView(o) {
     if (!o) return null;
     return {
