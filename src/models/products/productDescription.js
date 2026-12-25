@@ -89,4 +89,6 @@ productDescriptionSchema.index(
     { weights: { title: 10, meta_details: 5, description: 1 }, name: 'product_search_text_index' }
 );
 
+productDescriptionSchema.index({ product_id: 1 });
+
 export default mongoose.model('ProductDescription', productDescriptionSchema);
