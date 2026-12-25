@@ -1,6 +1,4 @@
-import dns from 'node:dns';
-import https from 'node:https';
-import net from 'node:net';
+import { fetchPublic } from '@oykloom/events/storage';
 import ProductImage from '../../models/products/productImage.js';
 import Product from '../../models/products/product.js';
 import { media } from '../../utils/s3Service.js';
@@ -47,67 +45,6 @@ async function decoder() {
 
 // ─────────────────────────────── reading the file
 
-const closed = new net.BlockList();
-for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) closed.addSubnet(ip, bits, 'ipv4');
-for (const [ip, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]]) closed.addSubnet(ip, bits, 'ipv6');
-const isPublic = (address) => {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-    if (mapped) return isPublic(mapped[1]);
-    const family = net.isIP(address);
-    return family !== 0 && !closed.check(address, family === 6 ? 'ipv6' : 'ipv4');
-};
-
-// Checked when the connection is made, so a name can't point somewhere private in between.
-function publicLookup(hostname, options, cb) {
-    dns.lookup(hostname, { ...options, all: true }, (err, list) => {
-        if (err) return cb(err);
-        const ok = list.filter((a) => isPublic(a.address));
-        if (!ok.length) return cb(new Error('not a public address'));
-        return options.all ? cb(null, ok) : cb(null, ok[0].address, ok[0].family);
-    });
-}
-
-/** One request, to a public https address only: { body }, { next: redirect address } or null. */
-function getOnce(url) {
-    return new Promise((resolve) => {
-        let u;
-        try { u = new URL(url); } catch { resolve(null); return; }
-        const host = u.hostname.replace(/^\[|\]$/g, '');
-        if (u.protocol !== 'https:' || u.username || (net.isIP(host) && !isPublic(host))) { resolve(null); return; }
-        const req = https.get(u, { lookup: publicLookup, timeout: 8000, headers: { accept: 'image/*', 'user-agent': 'photo-check/1.0' } }, (res) => {
-            if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
-                res.destroy();
-                try { resolve({ next: new URL(res.headers.location, u).href }); } catch { resolve(null); }
-                return;
-            }
-            if (res.statusCode !== 200 || Number(res.headers['content-length'] || 0) > MAX_BYTES) { res.destroy(); resolve(null); return; }
-            const chunks = [];
-            let size = 0;
-            res.on('data', (d) => {
-                size += d.length;
-                if (size > MAX_BYTES) { res.destroy(); resolve(null); } else chunks.push(d);
-            });
-            res.on('end', () => resolve({ body: Buffer.concat(chunks, size) }));
-            res.on('error', () => resolve(null));
-        });
-        req.on('timeout', () => req.destroy(new Error('timeout')));
-        req.on('error', () => resolve(null));
-        setTimeout(() => req.destroy(new Error('timeout')), 15000).unref();
-    });
-}
-
-/** A photo on someone else's storage (partner apps keep theirs). Every hop is held to the same rule. */
-async function fetchPublic(url) {
-    let at = url;
-    for (let hop = 0; hop < 4; hop += 1) {
-        const res = await getOnce(at);
-        if (!res) return null;
-        if (res.body) return res.body;
-        at = res.next;
-    }
-    return null;
-}
-
 let readPhoto = null;
 /** Tests hand over the bytes instead of the network. */
 export const _setPhotoReader = (fn) => { readPhoto = fn; };
@@ -115,7 +52,7 @@ export const _setPhotoReader = (fn) => { readPhoto = fn; };
 async function load(url) {
     if (readPhoto) return readPhoto(url);
     const key = media.keyFromUrl(url);
-    return key ? media.read(key, { maxBytes: MAX_BYTES }) : fetchPublic(url);
+    return key ? media.read(key, { maxBytes: MAX_BYTES }) : fetchPublic(url, { maxBytes: MAX_BYTES }); // partner apps keep their photos
 }
 
 // ─────────────────────────────── judging it
