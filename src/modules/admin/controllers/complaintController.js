@@ -1,11 +1,11 @@
 // Admin ▸ Complaints: the staff queue behind the Grievance page's promise
 // (acknowledge within 24 hours, decide within 15 days). Mounted at /v1/admin/complaints.
 import { EVENTS, COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_OUTCOMES, canMoveComplaint, complaintOverdue } from '@oykloom/events';
+import { escapeRegex } from '@oykloom/events/guard';
 import Complaint from '../../../models/support/complaint.js';
 import { bus } from '../../../events/bus.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const view = (c, now = new Date()) => ({
     reference: c.reference,

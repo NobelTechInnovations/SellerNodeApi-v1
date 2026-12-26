@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { photo } from '@oykloom/events/photos';
+import { escapeRegex } from '@oykloom/events/guard';
 import Product from '../../../models/products/product.js';
 import ProductSellerSku from '../../../models/products/productSellerSku.js';
 import ProductDescription from '../../../models/products/productDescription.js';
@@ -11,7 +12,6 @@ import Order from '../../../models/orders/order.js';
 import OrderCustomer from '../../../models/customers/customer.js';
 import { checksFor } from '../../../services/catalog/listingReview.js';
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pageArgs = (query, def = 25) => {
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
   const limit = Math.min(Math.max(parseInt(query.limit, 10) || def, 1), 100);

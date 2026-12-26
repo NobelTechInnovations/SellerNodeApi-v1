@@ -1,9 +1,9 @@
 import 'dotenv/config';
 import { ensureTtlIndex, behaviorRetentionDays, corsOptions } from '@oykloom/events';
+import { refuseOperators } from '@oykloom/events/guard';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import multer from 'multer';
 import mongoose from 'mongoose';
 import logger from './src/middleware/logger.js';
 import errorHandler from './src/middleware/errorHandler.js';
@@ -29,20 +29,15 @@ const app = express();
 
 app.use(cors(corsOptions())); // only Oykloom's own sites (CORS_ORIGINS)
 
-const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024 },
-});
-
 // A partner batch carries up to 50 products (descriptions included): a larger body than other calls.
 app.use('/v1/partner/seller/products/batch', express.json({ limit: '4mb' }));
 // A Product story (rich content, up to 60,000 characters of HTML in any script) is larger than other forms.
 app.use(/^\/v1\/seller\/product\/[^/]+\/story(\/preview)?$/, express.json({ limit: '400kb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(refuseOperators);
 app.use(cookieParser());
 app.use(logger);
-app.locals.upload = upload;
 
 connectDB();
 startEvents();

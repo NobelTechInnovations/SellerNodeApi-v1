@@ -1,4 +1,5 @@
 import express from 'express';
+import { guardedUpload } from '@oykloom/events/guard';
 import multer from 'multer';
 import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
 import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
@@ -28,7 +29,7 @@ router.put('/app', adminAuth, requireAdminRole('super_admin', 'admin'), putApp);
 
 // Settings ▸ Promo cards (bank and partner cards that slide in the buyer app): the super admin only.
 // They are read with the App section (GET /app, values.promos).
-const picture = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } }).single('file');
+const picture = guardedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } })).single('file');
 const onePicture = (req, res, next) => picture(req, res, (err) => (err ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The picture is too large (2 MB at most).' : 'Send one picture.' }) : next()));
 router.put('/promos', adminAuth, requireAdminRole('super_admin'), putPromos);
 router.post('/promos/image', adminAuth, requireAdminRole('super_admin'), onePicture, postPromoImage);

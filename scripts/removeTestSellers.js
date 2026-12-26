@@ -33,6 +33,7 @@
  * The backup holds phone numbers, addresses and bank details: keep it private.
  */
 import 'dotenv/config';
+import { escapeRegex } from '@oykloom/events/guard';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,7 +44,6 @@ const { EJSON } = BSON;
 
 export const KEEP_DEFAULT = ['Laxmira'];
 
-const escape = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const both = (ids) => [...ids.map((i) => new ObjectId(String(i))), ...ids.map(String)];
 const oids = (ids) => ids.map((i) => new ObjectId(String(i)));
 
@@ -54,7 +54,7 @@ export async function findKeepers(db, names) {
     for (const raw of names) {
         const name = String(raw).trim();
         if (!name) continue;
-        const exact = new RegExp(`^\\s*${escape(name)}\\s*$`, 'i');
+        const exact = new RegExp(`^\\s*${escapeRegex(name)}\\s*$`, 'i');
         const [biz, users] = await Promise.all([
             db.collection('sellerbusinessdetails').find({ business_name: exact }, { projection: { seller_id: 1 } }).toArray(),
             db.collection('users').find({ name: exact }, { projection: { _id: 1 } }).toArray(),
@@ -69,7 +69,7 @@ export async function findKeepers(db, names) {
             problems.push(`"${name}" matches ${found.length} sellers: ${found.map((u) => `${u._id} (${u.name || '-'}, ${u.phone || '-'})`).join('; ')}. Pass the right one with --keep-ids.`);
             continue;
         }
-        const like = new RegExp(escape(name), 'i');
+        const like = new RegExp(escapeRegex(name), 'i');
         const near = await db.collection('sellerbusinessdetails').find({ business_name: like }, { projection: { seller_id: 1, business_name: 1 } }).limit(10).toArray();
         problems.push(`"${name}" matches no seller.${near.length ? ` Similar: ${near.map((b) => `${b.business_name} (${b.seller_id})`).join('; ')}` : ''}`);
     }

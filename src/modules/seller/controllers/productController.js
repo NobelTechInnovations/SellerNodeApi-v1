@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { escapeRegex } from '@oykloom/events/guard';
 import crypto from 'crypto';
 import slugify from 'slugify';
 import Product from '../../../models/products/product.js';
@@ -65,7 +66,6 @@ const toNumber = (v) => {
     return Number.isFinite(n) ? n : null;
 };
 const dec = (v) => mongoose.Types.Decimal128.fromString(String(v));
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The seller's own, not-deleted product, or null after answering 404. */
 async function ownProduct(req, res, productId = req.params.product_id) {

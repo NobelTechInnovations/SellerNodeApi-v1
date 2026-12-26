@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { escapeRegex } from '@oykloom/events/guard';
 import Order from '../../../models/orders/order.js';
 import OrderProduct from '../../../models/orders/orderProduct.js';
 import OrderVendor from '../../../models/orders/orderVendor.js';
@@ -8,7 +9,6 @@ import { orderCounts } from '../../../services/admin/orderCounts.js';
 // Registers the OrderCustomer model used by populate('orderCustomer').
 import '../../../models/customers/customer.js';
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * GET /v1/admin/order/list?status=&delivery_type=&seller_id=&customer_id=&q=&page=&limit=

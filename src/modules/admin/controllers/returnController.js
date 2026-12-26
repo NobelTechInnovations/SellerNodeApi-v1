@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { escapeRegex } from '@oykloom/events/guard';
 import Order from '../../../models/orders/order.js';
 import User from '../../../models/users/user.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
@@ -15,7 +16,6 @@ const TABS = {
     done: { status: { $in: ['returned', 'refunded', 'return_rejected'] }, return_request: { $type: 'object' } },
 };
 const ALL = { $or: [{ status: { $in: OPEN } }, TABS.done] };
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** GET /v1/admin/returns?tab=decide|requested|pickup|done&q=&page= */
 export const listReturns = async (req, res) => {

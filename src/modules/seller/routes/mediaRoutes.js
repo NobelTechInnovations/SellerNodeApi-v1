@@ -5,6 +5,7 @@
 import express from 'express';
 import multer from 'multer';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
+import { guardedUpload } from '@oykloom/events/guard';
 import auth from '../../../middleware/auth.js';
 import { media } from '../../../utils/s3Service.js';
 
@@ -33,7 +34,7 @@ function overLimit(sellerId) {
 
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
-const receive = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1, fields: 5 } }).single('file');
+const receive = guardedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 1, fields: 5 } })).single('file');
 
 const router = express.Router();
 

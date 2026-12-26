@@ -1,4 +1,5 @@
 import BaseService from './baseService.js';
+import { escapeRegex } from '@oykloom/events/guard';
 import ProductBid from '../../models/products/productBid.js';
 import UserEvent from '../../models/events/userEvent.js';
 import ProductSellerSKU from '../../models/products/productSellerSku.js';
@@ -111,7 +112,7 @@ class BiddingService extends BaseService {
 
             const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
             const searchVolume = await UserEvent.countDocuments({
-                event_type: 'search', search_query: { $regex: normalizedKeyword, $options: 'i' }, created_at: { $gte: since },
+                event_type: 'search', search_query: { $regex: escapeRegex(normalizedKeyword), $options: 'i' }, created_at: { $gte: since },
             });
 
             const competingBids = await ProductBid.find({ keyword: normalizedKeyword, status: 'active' }, { bid_amount: 1 }).lean();

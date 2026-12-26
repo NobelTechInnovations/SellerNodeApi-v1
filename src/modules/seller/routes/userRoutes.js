@@ -1,4 +1,5 @@
 import express from 'express';
+import { guardedUpload } from '@oykloom/events/guard';
 import * as registerValidator from '../validators/userValidator.js';
 import { validate } from '../../../middleware/validate.js';
 import * as userController from '../controllers/userController.js';
@@ -8,12 +9,12 @@ import multer from 'multer';
 const router = express.Router();
 
 // Configure multer for memory storage
-const upload = multer({
+const upload = guardedUpload(multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: 5 * 1024 * 1024, // 5MB limit
   }
-});
+}));
 
 // Sign-up step 1: the signed-in seller's name, email and password. The login (phone + OTP) comes first.
 router.post('/register', auth, registerValidator.userRegister, validate, userController.register);

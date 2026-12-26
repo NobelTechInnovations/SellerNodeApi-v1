@@ -1,4 +1,5 @@
 import express from 'express';
+import { guardedUpload } from '@oykloom/events/guard';
 import { createProduct, updateProduct } from '../../../validators/products/product.js';
 import { validate } from '../../../middleware/validate.js';
 import auth from '../../../middleware/auth.js';
@@ -12,12 +13,12 @@ import multer from 'multer';
 const router = express.Router();
 
 // Configure multer for memory storage
-const upload = multer({
+const upload = guardedUpload(multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: 5 * 1024 * 1024, // 5MB limit
   }
-});
+}));
 
 // Create product
 router.post('/', 

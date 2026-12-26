@@ -2,11 +2,11 @@
 // buyer-service owns the refunds and sends the online ones by itself. Mounted at /v1/admin/refunds.
 import mongoose from 'mongoose';
 import { EVENTS, round2 } from '@oykloom/events';
+import { escapeRegex } from '@oykloom/events/guard';
 import Refund from '../../../models/orders/refund.js';
 import { bus } from '../../../events/bus.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const OPEN = { status: { $in: ['initiated', 'processing', 'failed'] } };
 // What staff must do something about (the last: PayU has it, but gave no number to follow it by).
 const PAY_BY_HAND = [{ gateway: 'manual', status: { $in: ['initiated', 'failed'] } }, { gateway: 'payu', status: 'failed' }, { gateway: 'payu', status: 'processing', request_id: null }];

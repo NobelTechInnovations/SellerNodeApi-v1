@@ -1,6 +1,7 @@
 // Staff view of all buyer accounts. Mounted at /v1/admin/buyers.
 import mongoose from 'mongoose';
 import { EVENTS } from '@oykloom/events';
+import { escapeRegex } from '@oykloom/events/guard';
 import BuyerAccount from '../../../models/customers/buyerAccount.js';
 import Order from '../../../models/orders/order.js';
 import OrderCustomer from '../../../models/customers/customer.js';
@@ -10,7 +11,6 @@ import { DELETED } from '../../../events/customerEvents.js';
 
 const BLOCKED = 'suspended';
 const CLOSED = ['cancelled', 'rejected', 'failed', 'payment_failed'];
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SORTS = {
     newest: { created_at: -1, _id: -1 },
     last_login: { last_login_at: -1, _id: -1 },

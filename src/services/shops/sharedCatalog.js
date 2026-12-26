@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { restrictedGoods, restrictedText } from '@oykloom/events';
+import { escapeRegex } from '@oykloom/events/guard';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -32,7 +33,6 @@ const money = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
 };
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const BARCODE = /^\d{8,14}$/;
 const dec = (v) => (v == null ? null : parseFloat(v.toString()));
 
@@ -200,7 +200,7 @@ export async function sharedCards({ q = '', barcode = null, status = 'published'
     if (term && !barcode) {
         if (BARCODE.test(term)) filter.barcode = term;
         else {
-            const re = new RegExp(escapeRe(term), 'i');
+            const re = new RegExp(escapeRegex(term), 'i');
             const titled = await ProductDescription.find({ title: re }, { product_id: 1 }).limit(500).lean();
             filter.$or = [{ product_id: { $in: titled.map((t) => t.product_id) } }, { brand: re }];
         }

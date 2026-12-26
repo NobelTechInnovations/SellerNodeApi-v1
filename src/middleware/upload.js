@@ -1,4 +1,5 @@
 import multer from 'multer';
+import { guardedUpload } from '@oykloom/events/guard';
 import { media } from '../utils/s3Service.js';
 
 // Define allowed file types
@@ -13,7 +14,7 @@ const fileFilter = (req, file, cb) => {
     }
 };
 
-const upload = multer({
+const upload = guardedUpload(multer({
     // MEDIA_STORAGE decides where files go (s3 / azure / local); req.file(s) keep .key and .location (public URL)
     storage: media.multerStorage({ prefix: (req) => req.uploadType || 'uploads' }),
     fileFilter: fileFilter,
@@ -21,7 +22,7 @@ const upload = multer({
         fileSize: 5 * 1024 * 1024, // 5MB limit
         files: 6 // Maximum 6 files (1 thumbnail + 5 gallery images)
     }
-});
+}));
 
 // Error handling middleware
 const handleUploadError = (err, req, res, next) => {

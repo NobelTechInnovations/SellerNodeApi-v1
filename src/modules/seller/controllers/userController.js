@@ -103,7 +103,8 @@ export const register = async (req, res) => {
 // LOGIN
 export const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const email = String(req.body.email ?? '');
+    const password = String(req.body.password ?? '');
 
     const user = await User.findOne({ email, deleted_at: null }).select('+password');
     if (!user) {
@@ -151,7 +152,8 @@ export const otpGenrate = async (req, res) => {
 // OTP verify
 export const verifyOtp = async (req, res) => {
   try {
-    const { phone, otp } = req.body;
+    const phone = String(req.body.phone ?? '');
+    const otp = String(req.body.otp ?? '');
     // A Google account seen for the first time is linked to the number once its code is right.
     let linking = null;
     if (typeof req.body.google === 'string' && req.body.google) {

@@ -5,6 +5,7 @@
 // buyer-service confirms. Support staff can read (adminAuth blocks their writes).
 import mongoose from 'mongoose';
 import { EVENTS, REVIEW_ACTIONS, REVIEW_FLAGS, REVIEW_STATUSES, reviewActionTarget } from '@oykloom/events';
+import { escapeRegex } from '@oykloom/events/guard';
 import ReviewCopy from '../../../models/reviews/reviewCopy.js';
 import ReviewHoldCopy from '../../../models/reviews/reviewHoldCopy.js';
 import BuyerAccount from '../../../models/customers/buyerAccount.js';
@@ -13,7 +14,6 @@ import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.j
 import { bus } from '../../../events/bus.js';
 import { sendError, sendSuccess } from '../../../utils/responseHandler.js';
 
-const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const LIST_STATUSES = ['flagged', 'pending', 'published', 'rejected', 'hidden', 'removed'];
 
 async function lookups(rows) {
