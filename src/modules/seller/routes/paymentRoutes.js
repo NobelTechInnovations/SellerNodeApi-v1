@@ -1,4 +1,5 @@
 import express from 'express';
+import { must } from '@oykloom/events/permissions';
 import {
   getPaymentSummary,
   getPaymentDetails,
@@ -8,10 +9,9 @@ import {
   generateInitialPaymentHistory
 } from '../controllers/paymentController.js';
 import auth from '../../../middleware/auth.js';
-import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
-import { MONEY_ADMIN_ROLES } from '@oykloom/events';
+import adminAuth from '../../../middleware/adminAuth.js';
 
-const moneyStaff = [adminAuth, requireAdminRole(...MONEY_ADMIN_ROLES)];
+const moneyStaff = [adminAuth, must('money.move')];
 
 const router = express.Router();
 

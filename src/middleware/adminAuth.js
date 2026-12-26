@@ -44,10 +44,4 @@ const adminAuth = async (req, res, next) => {
     }
 };
 
-/** Use after adminAuth: only these roles may continue. */
-export const requireAdminRole = (...roles) => (req, res, next) =>
-    roles.includes(req.admin?.role)
-        ? next()
-        : sendError(res, 'Your role cannot do this.', null, 403);
-
 export default adminAuth;

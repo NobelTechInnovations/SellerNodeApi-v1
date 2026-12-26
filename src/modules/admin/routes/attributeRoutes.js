@@ -1,4 +1,5 @@
 import express from 'express';
+import { must } from '@oykloom/events/permissions';
 import { validate } from '../../../middleware/validate.js';
 import adminAuth from '../../../middleware/adminAuth.js';
 import { createAttribute, updateAttribute, getAttribute, deleteAttribute } from '../../../validators/products/attribute.js';
@@ -8,7 +9,7 @@ const router = express.Router();
 
 // Attribute Routes
 router.post('/add', 
-    adminAuth,
+    adminAuth, must('work'),
     createAttribute, 
     validate, 
     attributeController.createAttribute
@@ -27,14 +28,14 @@ router.get('/:attribute_id',
 );
 
 router.put('/:attribute_id/update', 
-    adminAuth,
+    adminAuth, must('work'),
     updateAttribute, 
     validate, 
     attributeController.updateAttribute
 );
 
 router.delete('/:attribute_id/delete', 
-    adminAuth, 
+    adminAuth, must('work'), 
     deleteAttribute, 
     validate, 
     attributeController.deleteAttribute

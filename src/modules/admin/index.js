@@ -1,6 +1,7 @@
 // Admin module — mounted at /v1/admin
 // Used by: admin-panel (its own domain). Auth: adminAuth (staff roles, see ADMIN_ROLES).
 import express from 'express';
+import { must } from '@oykloom/events/permissions';
 import attributeRoutes from './routes/attributeRoutes.js';
 import attributeOptionRoutes from './routes/attributeOptionRoutes.js';
 import authRoutes from './routes/authRoutes.js';
@@ -24,7 +25,6 @@ import { getOverview } from './controllers/overviewController.js';
 import { notices } from '../../services/shopNotices.js';
 import { sendSuccess, sendError } from '../../utils/responseHandler.js';
 import { getMoneySummary, getMoneyBySeller } from './controllers/controlController.js';
-import { requireAdminRole } from '../../middleware/adminAuth.js';
 import { productRoutes, customerRoutes } from './routes/catalogRoutes.js';
 
 const router = express.Router();
@@ -56,7 +56,7 @@ router.get('/auto-messages', adminAuth, async (req, res) => {
     try { return sendSuccess(res, 'OK', await notices.stats({ days: Math.min(120, Math.max(1, Number(req.query.days) || 30)) })); } catch (err) { return sendError(res, 'Could not load it. Try again.', err.message, 500); }
 });
 // Admin ▸ Money (owners, admins and managers; support staff do not see money).
-const moneyStaff = requireAdminRole('super_admin', 'admin', 'manager');
+const moneyStaff = must('money.view');
 router.get('/reports/money', adminAuth, moneyStaff, getMoneySummary);
 router.get('/reports/money/sellers', adminAuth, moneyStaff, getMoneyBySeller);
 

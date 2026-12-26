@@ -1,10 +1,11 @@
 import express from 'express';
-import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
+import { must } from '@oykloom/events/permissions';
+import adminAuth from '../../../middleware/adminAuth.js';
 import { listStaff, createStaff, updateStaff, resetStaffPassword } from '../controllers/staffController.js';
 
 // Owner only (super_admin).
 const router = express.Router();
-router.use(adminAuth, requireAdminRole('super_admin'));
+router.use(adminAuth, must('staff'));
 
 router.get('/', listStaff);
 router.post('/', createStaff);

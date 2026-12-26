@@ -1,5 +1,6 @@
 import express from 'express';
-import adminAuth, { requireAdminRole } from '../../../middleware/adminAuth.js';
+import { must } from '@oykloom/events/permissions';
+import adminAuth from '../../../middleware/adminAuth.js';
 import { getOrderDetail, postCancelOrder } from '../controllers/controlController.js';
 import * as OrderController from '../controllers/orderController.js';
 import * as OrderShipmentController from '../controllers/orderShipmentController.js';
@@ -10,12 +11,12 @@ const router = express.Router();
 router.use(adminAuth);
 
 router.get('/list', OrderController.listOrders);
-router.post('/create', OrderController.storeOrder);
-router.post('/:orderId/send-to-driver', OrderShipmentController.sendOrderToDriver);
+router.post('/create', must('work'), OrderController.storeOrder);
+router.post('/:orderId/send-to-driver', must('work'), OrderShipmentController.sendOrderToDriver);
 router.get('/send-to-driver', OrderShipmentController.sendOrderToDriverLegacy);
-router.post('/driver-accepted', OrderShipmentController.DriverAcceptedOrder);
+router.post('/driver-accepted', must('work'), OrderShipmentController.DriverAcceptedOrder);
 // One order in full, and staff cancellation (restocks; refunds an online payment; charges the seller only if asked).
 router.get('/:orderId', getOrderDetail);
-router.post('/:orderId/cancel', requireAdminRole('super_admin', 'admin', 'manager'), postCancelOrder);
+router.post('/:orderId/cancel', must('work'), postCancelOrder);
 
 export default router;

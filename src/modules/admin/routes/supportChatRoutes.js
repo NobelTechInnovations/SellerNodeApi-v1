@@ -1,8 +1,9 @@
 import express from 'express';
+import { must } from '@oykloom/events/permissions';
 import adminAuth from '../../../middleware/adminAuth.js';
 import { supportInbox } from '../../../services/support/supportChat.js';
 
-// Admin ▸ Support chats: chats from every app that asked for a person. Any staff member can answer.
+// Admin ▸ Support chats: chats from every app that asked for a person.
 const router = express.Router();
 router.use(adminAuth);
 const run = (fn) => async (req, res) => {
@@ -20,7 +21,7 @@ const staff = (req) => ({ id: req.admin?._id, name: req.admin?.name || req.admin
 
 router.get('/', run((req) => supportInbox.list({ status: req.query.status, app: req.query.app, q: req.query.q })));
 router.get('/:id', run(async (req) => { const chat = await supportInbox.get(req.params.id); return chat && { chat }; }));
-router.post('/:id/messages', run(async (req) => ({ chat: await supportInbox.reply(req.params.id, staff(req), req.body?.text) })));
-router.post('/:id/close', run(async (req) => ({ chat: await supportInbox.close(req.params.id, staff(req)) })));
+router.post('/:id/messages', must('work'), run(async (req) => ({ chat: await supportInbox.reply(req.params.id, staff(req), req.body?.text) })));
+router.post('/:id/close', must('work'), run(async (req) => ({ chat: await supportInbox.close(req.params.id, staff(req)) })));
 
 export default router;
