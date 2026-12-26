@@ -29,7 +29,7 @@ before(async () => {
     await coll('categories').insertMany([{ _id: parent, name: 'Home', slug: 'home' }, ...many(130, (i) => ({ name: `C${i}`, slug: `c${i}`, parent }))]);
     await coll('users').insertMany(many(60, (i) => ({ name: `S${i}`, phone: `98${i}`, status: 'active', deleted_at: null })));
     await coll('supportqueries').insertMany(many(130, (i) => ({ sellerId: seller, subject: `Q${i}`, status: 'open' })));
-    const products = many(60, (i) => ({ _id: new mongoose.Types.ObjectId(), product_id: `P${i}`, status: 'published', deleted_at: null }));
+    const products = many(60, (i) => ({ _id: new mongoose.Types.ObjectId(), product_id: `P${i}`, unified_sku: `U${i}`, status: 'published', deleted_at: null }));
     await coll('products').insertMany(products);
     await coll('productsellerskus').insertMany(products.map((p) => ({ product_id: p.product_id, product: p._id, seller_id: seller, snapzo_sku: `S-${p.product_id}`, deleted_at: null, createdAt: p.createdAt })));
 });

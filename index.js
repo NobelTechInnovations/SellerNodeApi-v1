@@ -1,11 +1,12 @@
 import 'dotenv/config';
+import './src/log.js'; // first: from here on every line is one of ours
 import { ensureTtlIndex, behaviorRetentionDays, corsOptions, staffLog } from '@oykloom/events';
 import { refuseOperators } from '@oykloom/events/guard';
+import { seeCalls } from '@oykloom/events/see';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import mongoose from 'mongoose';
-import logger from './src/middleware/logger.js';
 import errorHandler from './src/middleware/errorHandler.js';
 import connectDB from './src/config/db.js';
 import { bus } from './src/events/bus.js';
@@ -29,6 +30,7 @@ import { startStaffNews } from './src/services/admin/staffNews.js';
 const SERVICE = 'seller-service';
 const app = express();
 
+app.use(seeCalls()); // each line and each event carries the number of its call
 app.use(cors(corsOptions())); // only Oykloom's own sites (CORS_ORIGINS)
 
 // A partner batch carries up to 50 products (descriptions included): a larger body than other calls.
@@ -40,7 +42,6 @@ app.use(express.urlencoded({ extended: true }));
 app.use(refuseOperators);
 app.use(staffLog({ service: SERVICE, publish: bus.publish })); // Admin ▸ Staff ▸ What staff did
 app.use(cookieParser());
-app.use(logger);
 
 connectDB();
 startEvents();
@@ -84,10 +85,7 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5020;
 const server = app.listen(PORT, () => {
-    console.log(`${SERVICE} running on http://localhost:${PORT}`);
-    console.log('- Health:  /health');
-    console.log('- Admin:   /v1/admin/*   (admin panel)');
-    console.log('- Seller:  /v1/seller/*  (seller panel)');
+    console.log(`${SERVICE} running on http://localhost:${PORT}`); // /health · /v1/admin/* (admin panel) · /v1/seller/* (seller panel) · /v1/partner/* (partner apps)
 });
 
 async function shutdown(signal) {
