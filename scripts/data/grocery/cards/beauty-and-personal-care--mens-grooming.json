@@ -1,0 +1,15 @@
+{
+  "department": "Beauty & Personal Care",
+  "section": "Men's Grooming",
+  "items": {
+    "Shaving & Beard Care": [
+      {"key":"gillette-7-oclock-p-ii-razor-1-pc","brand":"Gillette","title":"Gillette 7 O'Clock P II Razor","size":"1 pc","from":"shop page"},
+      {"key":"gillette-7-oclock-super-platinum-blades-10-pcs","brand":"Gillette","title":"Gillette 7 O'Clock Super Platinum Blades","size":"10 pcs","draft":true,"from":"unchecked"},
+      {"key":"gillette-classic-shaving-foam-regular-196-g","brand":"Gillette","title":"Gillette Classic Shaving Foam Regular","size":"196 g","from":"shop page"},
+      {"key":"gillette-guard-3-razor-with-1-cartridge-1-pc","brand":"Gillette","title":"Gillette Guard 3 Razor with 1 Cartridge","size":"1 pc","starter":true,"from":"shop page"},
+      {"key":"gillette-guard-razor-cartridges-6-pcs","brand":"Gillette","title":"Gillette Guard Razor Cartridges","size":"6 pcs","draft":true,"from":"unchecked"},
+      {"key":"gillette-mach3-razor-cartridges-2-pcs","brand":"Gillette","title":"Gillette Mach3 Razor Cartridges","size":"2 pcs","from":"shop page"},
+      {"key":"gillette-mach3-razor-cartridges-4-pcs","brand":"Gillette","title":"Gillette Mach3 Razor Cartridges","size":"4 pcs","from":"shop page"}
+    ]
+  }
+}

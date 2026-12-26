@@ -1,6 +1,7 @@
 import {
-    ShopError, sharedCards, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
+    ShopError, sharedCards, shopCategories, departments, createSharedCard, addOffer, addOffers, updateOffer, removeOffer, confirmOffers, shopItems,
 } from '../../../services/shops/sharedCatalog.js';
+import { answering } from '../../../services/shops/shopError.js';
 import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability.js';
 
 /*
@@ -8,15 +9,7 @@ import { shopStatus, setShopOpen } from '../../../services/shops/shopReliability
  * shops). The shop only sets its price (max MRP) and quantity. Phone-first.
  * Mounted at /v1/seller/shop.
  */
-const handle = (fn) => async (req, res) => {
-    try {
-        res.status(200).json({ success: true, data: await fn(req) });
-    } catch (err) {
-        const status = err instanceof ShopError ? err.status : (err?.name === 'ValidationError' || err?.name === 'CastError' ? 400 : 500);
-        if (status === 500) console.error('[shop]', err);
-        res.status(status).json({ success: false, error: status === 500 ? 'Something went wrong. Try again.' : err.message, field: err.field || undefined });
-    }
-};
+const handle = (fn) => answering('shop', fn);
 const me = (req) => req.user._id;
 
 // GET /status → open/closed, misses today, accept time
@@ -27,9 +20,14 @@ export const putOpen = handle(async (req) => {
     if (!r.ok) throw new ShopError(r.error, 409);
     return shopStatus(me(req));
 });
-// GET /catalog?q=&barcode=&category_id=&page= → Oykloom's shared items, with my price if I have it
+// GET /categories → what there is to browse, with how many items and how many of them I have
+export const getCategories = handle((req) => shopCategories(me(req)));
+// GET /departments → where a suggested item can belong when none of those categories fits
+export const getDepartments = handle(() => departments());
+// GET /catalog?q=&barcode=&category_id=&starter=1&hide_mine=1&sort=title&page= → Oykloom's shared items, with my price if I have it
 export const getCatalog = handle((req) => sharedCards({
-    q: req.query.q, barcode: req.query.barcode, categoryId: req.query.category_id, page: req.query.page, limit: req.query.limit, sellerId: me(req),
+    q: req.query.q, barcode: req.query.barcode, categoryId: req.query.category_id, starter: req.query.starter, hideMine: req.query.hide_mine === '1',
+    sort: req.query.sort, page: req.query.page, limit: req.query.limit, sellerId: me(req),
 }));
 // GET /items?filter=all|out|low|stale&q=
 export const getItems = handle((req) => shopItems(me(req), { filter: req.query.filter, q: req.query.q }));

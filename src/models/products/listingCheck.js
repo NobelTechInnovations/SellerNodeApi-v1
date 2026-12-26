@@ -14,9 +14,14 @@ const listingCheckSchema = new mongoose.Schema({
     result: { type: String, enum: ['live', 'passed', 'fix', 'held', 'waiting'], required: true },
     // off: passed, but staff publish everything (Settings ▸ Review)
     // restricted: tobacco, alcohol or medicine (the fixed rule in @oykloom/events restrictedGoods.js)
-    hold: { type: String, enum: ['seller', 'ai', 'staff', 'off', 'restricted', null], default: null },
+    // brand: only for sellers with the brand's permission, or a brand nobody has judged yet (brandRules.js)
+    hold: { type: String, enum: ['seller', 'ai', 'staff', 'off', 'restricted', 'brand', null], default: null },
     // Restricted kinds this listing may sell: approved by staff, or on sale before the rule. null: not looked at yet.
     allowed: { type: [String], default: null },
+    // Brands (their keys) this listing may use: published by staff, or on sale before the brand rule. null: not looked at yet.
+    brands_allowed: { type: [String], default: null },
+    // The brand a held listing waits for: state no_paper | waiting | refused
+    brand_wait: { type: new mongoose.Schema({ key: String, name: String, state: String }, { _id: false }), default: null },
     reasons: { type: [String], default: [] }, // what the seller must change
     // Better with, fine without: { code, text }, shown to the seller.
     warnings: { type: [new mongoose.Schema({ code: String, text: String }, { _id: false })], default: [] },

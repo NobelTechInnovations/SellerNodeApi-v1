@@ -1,0 +1,43 @@
+{
+  "department": "Baby & Kids",
+  "section": "Baby Care",
+  "items": {
+    "Baby Skin & Bath": [
+      {"key":"dabur-lal-tail-ayurvedic-baby-massage-oil-50-ml","brand":"Dabur","title":"Dabur Lal Tail Ayurvedic Baby Massage Oil","size":"50 ml","barcode":"8901207003868","from":"openfoodfacts"},
+      {"key":"himalaya-baby-cream-100-ml","brand":"Himalaya","title":"Himalaya Baby Cream","size":"100 ml","barcode":"8901138511494","photo":"https://images.openbeautyfacts.org/images/products/890/113/851/1494/front_en.11.400.jpg","from":"openbeautyfacts"},
+      {"key":"himalaya-baby-lotion-200-ml","brand":"Himalaya","title":"Himalaya Baby Lotion","size":"200 ml","barcode":"8901138511470","photo":"https://images.openbeautyfacts.org/images/products/890/113/851/1470/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"himalaya-baby-massage-oil-100-ml","brand":"Himalaya","title":"Himalaya Baby Massage Oil","size":"100 ml","barcode":"8901138511739","photo":"https://images.openbeautyfacts.org/images/products/890/113/851/1739/front_en.12.400.jpg","from":"openbeautyfacts"},
+      {"key":"himalaya-baby-powder-200-g","brand":"Himalaya","title":"Himalaya Baby Powder","size":"200 g","barcode":"8901138513153","photo":"https://images.openbeautyfacts.org/images/products/890/113/851/3153/front_en.17.400.jpg","from":"openbeautyfacts"},
+      {"key":"himalaya-diaper-rash-cream-100-g","brand":"Himalaya","title":"Himalaya Diaper Rash Cream","size":"100 g","barcode":"8901138845001","photo":"https://images.openbeautyfacts.org/images/products/890/113/884/5001/front_en.9.400.jpg","turn":270,"from":"openbeautyfacts"},
+      {"key":"himalaya-extra-moisturizing-baby-soap-4-x-75-g","brand":"Himalaya","title":"Himalaya Extra Moisturizing Baby Soap","size":"4 x 75 g","barcode":"8901138836955","from":"openbeautyfacts"},
+      {"key":"himalaya-gentle-baby-shampoo-100-ml","brand":"Himalaya","title":"Himalaya Gentle Baby Shampoo","size":"100 ml","barcode":"8901138511449","photo":"https://images.openbeautyfacts.org/images/products/890/113/851/1449/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"himalaya-gentle-baby-soap-300-g","brand":"Himalaya","title":"Himalaya Gentle Baby Soap","size":"300 g","barcode":"8901138831738","from":"openfoodfacts"},
+      {"key":"himalaya-moisturizing-baby-soap-75-g","brand":"Himalaya","title":"Himalaya Moisturizing Baby Soap","size":"75 g","barcode":"8901138822217","photo":"https://images.openbeautyfacts.org/images/products/890/113/882/2217/front_en.3.400.jpg","turn":180,"from":"openbeautyfacts"},
+      {"key":"johnsons-baby-cream-50-g","brand":"Johnson's","title":"Johnson's Baby Cream","size":"50 g","barcode":"8901012116814","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6814/front_en.5.400.jpg","turn":270,"from":"openbeautyfacts"},
+      {"key":"johnsons-baby-lotion-200-ml","brand":"Johnson's","title":"Johnson's Baby Lotion","size":"200 ml","barcode":"8901012116852","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6852/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-no-more-tears-shampoo-50-ml","brand":"Johnson's","title":"Johnson's Baby No More Tears Shampoo","size":"50 ml","barcode":"8901012116913","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6913/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-powder-100-g","brand":"Johnson's","title":"Johnson's Baby Powder","size":"100 g","barcode":"8901012116562","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6562/front_en.3.400.jpg","starter":true,"from":"openbeautyfacts"},
+      {"key":"johnsons-baby-powder-natural-200-g","brand":"Johnson's","title":"Johnson's Baby Powder Natural","size":"200 g","barcode":"8901012100578","photo":"https://images.openbeautyfacts.org/images/products/890/101/210/0578/front_en.6.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-shampoo-100-ml","brand":"Johnson's","title":"Johnson's Baby Shampoo","size":"100 ml","barcode":"8901012116920","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6920/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-shampoo-with-aloe-and-vitamin-b5-200-ml","brand":"Johnson's","title":"Johnson's Baby Shampoo with Aloe & Vitamin B5","size":"200 ml","barcode":"8901012116937","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6937/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-shampoo-with-aloe-and-vitamin-b5-500-ml","brand":"Johnson's","title":"Johnson's Baby Shampoo with Aloe & Vitamin B5","size":"500 ml","barcode":"8901012116944","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6944/front_en.6.400.jpg","from":"openbeautyfacts"},
+      {"key":"johnsons-baby-soap-75-g","brand":"Johnson's","title":"Johnson's Baby Soap","size":"75 g","barcode":"8901012116647","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/6647/front_en.3.400.jpg","turn":270,"starter":true,"from":"openbeautyfacts"},
+      {"key":"johnsons-baby-soap-225-g","brand":"Johnson's","title":"Johnson's Baby Soap","size":"225 g","barcode":"8901012118405","from":"openbeautyfacts"},
+      {"key":"johnsons-cotton-buds-75-pcs","brand":"Johnson's","title":"Johnson's Cotton Buds","size":"75 pcs","barcode":"8901012155080","photo":"https://images.openproductsfacts.org/images/products/890/101/215/5080/front_en.3.400.jpg","from":"openproductsfacts"},
+      {"key":"johnsons-milk-rice-baby-lotion-100-g","brand":"Johnson's","title":"Johnson's Milk + Rice Baby Lotion","size":"100 g","barcode":"8901012117019","photo":"https://images.openbeautyfacts.org/images/products/890/101/211/7019/front_en.4.400.jpg","from":"openbeautyfacts"}
+    ],
+    "Diapers": [
+      {"key":"mamypoko-pants-extra-absorb-diapers-l-64-pcs","brand":"MamyPoko","title":"MamyPoko Pants Extra Absorb Diapers L","size":"64 pcs","from":"shop page"},
+      {"key":"mamypoko-pants-extra-absorb-diapers-m-44-pcs","brand":"MamyPoko","title":"MamyPoko Pants Extra Absorb Diapers M","size":"44 pcs","barcode":"8903622002792","photo":"https://images.openbeautyfacts.org/images/products/890/362/200/2792/front_en.3.400.jpg","starter":true,"from":"openbeautyfacts"},
+      {"key":"mamypoko-pants-extra-absorb-diapers-m-74-pcs","brand":"MamyPoko","title":"MamyPoko Pants Extra Absorb Diapers M","size":"74 pcs","from":"shop page"},
+      {"key":"mamypoko-pants-extra-absorb-diapers-new-born-9-pcs","brand":"MamyPoko","title":"MamyPoko Pants Extra Absorb Diapers New Born","size":"9 pcs","starter":true,"from":"shop page"},
+      {"key":"mamypoko-pants-extra-absorb-diapers-xl-4-pcs","brand":"MamyPoko","title":"MamyPoko Pants Extra Absorb Diapers XL","size":"4 pcs","starter":true,"from":"shop page"}
+    ],
+    "Baby Wipes": [
+      {"key":"himalaya-gentle-baby-wipes-24-pcs","brand":"Himalaya","title":"Himalaya Gentle Baby Wipes","size":"24 pcs","from":"shop page"},
+      {"key":"himalaya-gentle-baby-wipes-72-pcs","brand":"Himalaya","title":"Himalaya Gentle Baby Wipes","size":"72 pcs","starter":true,"from":"shop page"},
+      {"key":"pampers-baby-wipes-with-aloe-72-pcs","brand":"Pampers","title":"Pampers Baby Wipes with Aloe","size":"72 pcs","from":"shop page"},
+      {"key":"savlon-germ-protection-wipes-72-pcs","brand":"Savlon","title":"Savlon Germ Protection Wipes","size":"72 pcs","barcode":"8905110003168","photo":"https://images.openbeautyfacts.org/images/products/890/511/000/3168/front_en.3.400.jpg","from":"openbeautyfacts"}
+    ]
+  }
+}

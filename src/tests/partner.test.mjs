@@ -66,9 +66,11 @@ async function call(method, url, { body, token } = {}) {
     return { status: res.status, body: await res.json().catch(() => null) };
 }
 
+const { decideBrand } = await import('../services/catalog/brandRules.js');
 before(async () => {
     mongo = await MongoMemoryServer.create();
     await mongoose.connect(mongo.getUri());
+    await decideBrand('Asha', { kind: 'open' }); // a brand nobody has judged waits for staff (brand-listings.test.mjs)
 
     seller = await User.create({ phone: '9990001111', name: 'Asha', status: 'active' });
     await SellerBusinessDetails.create({ seller_id: seller._id, business_name: 'Asha Crafts' });

@@ -1,0 +1,15 @@
+{
+  "department": "Health & Wellness",
+  "section": "Ayurveda",
+  "items": {
+    "Chyawanprash": [
+      {"key":"dabur-chyawanprakash-sugarfree-900-g","brand":"Dabur","title":"Dabur Chyawanprakash Sugarfree","size":"900 g","barcode":"8901207005671","photo":"https://images.openfoodfacts.org/images/products/890/120/700/5671/front_fr.3.400.jpg","from":"openfoodfacts"},
+      {"key":"dabur-chyawanprash-550-g","brand":"Dabur","title":"Dabur Chyawanprash","size":"550 g","barcode":"8901207036989","photo":"https://images.openfoodfacts.org/images/products/890/120/703/6989/front_en.9.400.jpg","starter":true,"from":"openfoodfacts"},
+      {"key":"dabur-chyawanprash-950-g","brand":"Dabur","title":"Dabur Chyawanprash","size":"950 g","barcode":"8901207040337","photo":"https://images.openfoodfacts.org/images/products/890/120/704/0337/front_en.42.400.jpg","from":"openfoodfacts"},
+      {"key":"patanjali-badam-pak-250-g","brand":"Patanjali","title":"Patanjali Badam Pak","size":"250 g","barcode":"8904109470882","from":"openfoodfacts"},
+      {"key":"patanjali-chyawanprabha-advanced-no-added-sugar-750-g","brand":"Patanjali","title":"Patanjali Chyawanprabha Advanced No Added Sugar","size":"750 g","barcode":"8904109471490","photo":"https://images.openfoodfacts.org/images/products/890/410/947/1490/front_en.16.400.jpg","from":"openfoodfacts"},
+      {"key":"patanjali-chyawanprash-1-kg","brand":"Patanjali","title":"Patanjali Chyawanprash","size":"1 kg","barcode":"8904109470196","photo":"https://images.openfoodfacts.org/images/products/890/410/947/0196/front_en.7.400.jpg","from":"openfoodfacts"},
+      {"key":"patanjali-chyawanprash-with-saffron-500-g","brand":"Patanjali","title":"Patanjali Chyawanprash with Saffron","size":"500 g","barcode":"8904109465826","photo":"https://images.openfoodfacts.org/images/products/890/410/946/5826/front_en.3.400.jpg","from":"openfoodfacts"}
+    ]
+  }
+}

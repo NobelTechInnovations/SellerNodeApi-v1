@@ -2,13 +2,14 @@ import express from 'express';
 import { must } from '@oykloom/events/permissions';
 import adminAuth from '../../../middleware/adminAuth.js';
 import {
-    listCards, createCard, updateCard, cardShops, postOnboard, getShop, putShopOpen, postShopItems, patchShopItem, deleteShopItem,
+    listCards, listCategories, createCard, updateCard, cardShops, postOnboard, getShop, putShopOpen, postShopItems, patchShopItem, deleteShopItem,
 } from '../controllers/sharedCatalogController.js';
 
 /** /v1/admin/shared-catalog: one card per generic item. */
 export const sharedCatalogRoutes = express.Router();
 sharedCatalogRoutes.use(adminAuth);
 sharedCatalogRoutes.get('/', listCards);
+sharedCatalogRoutes.get('/categories', listCategories);
 sharedCatalogRoutes.post('/', must('work'), createCard);
 sharedCatalogRoutes.patch('/:productId', must('work'), updateCard);
 sharedCatalogRoutes.get('/:productId/shops', cardShops);

@@ -66,17 +66,18 @@ test('a return the shop has not answered', async () => {
 test('once a day, what sold down to the last pieces; own items, options and shared items', async () => {
     const now = ist(11);
     const other = new mongoose.Types.ObjectId();
-    const item = async (id, { status = 'published', who = seller, stock, combos = [], at = ist(9), offer } = {}) => {
+    const item = async (id, { status = 'published', who = seller, stock, combos = [], at = ist(9), offer, price = 10 } = {}) => {
         await db('products').insertOne({ product_id: id, unified_sku: id, slug: id, slug_hash: id, status, ...(offer ? { catalog: 'shared' } : {}) });
         await db('productdescriptions').insertOne({ product_id: id, title: `Item ${id}`, language: 'en' });
         await db('productmetas').insertOne({ product_id: id, stock: stock ?? 0, updatedAt: at });
-        if (offer) await db('shopoffers').insertOne({ product_id: id, seller_id: who, active: true, stock: offer, updatedAt: at });
+        if (offer) await db('shopoffers').insertOne({ product_id: id, seller_id: who, active: true, stock: offer, price, updatedAt: at });
         else await db('productsellerskus').insertOne({ product_id: id, seller_id: who, snapzo_sku: id });
         for (const [i, c] of combos.entries()) await db('productcombinations').insertOne({ product_id: id, sku: `${id}-${i}`, variant: { size: i }, stock: c, updatedAt: at });
     };
     await item('A', { stock: 2 });
     await item('B', { combos: [9, 1], stock: 2 });
     await item('C', { offer: 3, stock: 1 });
+    await item('I', { offer: 2, price: 0 }); // on the shop's list but not priced yet: it can't sell out
     await item('D', { stock: 2, status: 'draft' });
     await item('E', { stock: 0 });
     await item('F', { stock: 2, at: ist(9, 0, 10) }); // it has been that low for days

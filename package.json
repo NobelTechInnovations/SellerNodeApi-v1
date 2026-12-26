@@ -13,7 +13,8 @@
     "showcase:seed": "node scripts/seedShowcaseProduct.js",
     "admin:owner": "node scripts/makeSuperAdmin.js",
     "catalog:letter-sizes": "node scripts/addLetterSizes.js",
-    "catalog:taxonomy": "node scripts/seedTaxonomy.js"
+    "catalog:taxonomy": "node scripts/seedTaxonomy.js",
+    "catalog:grocery": "node scripts/seedSharedCatalog.js"
   },
   "keywords": [],
   "author": "",

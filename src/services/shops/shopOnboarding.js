@@ -2,13 +2,15 @@ import mongoose from 'mongoose';
 import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 import { upsertSellerZone, zoneView } from '../serviceableZoneService.js';
-import { addOffers, ShopError } from './sharedCatalog.js';
+import { AT_ONCE, addOffers, everydayItems, ShopError } from './sharedCatalog.js';
 
 /**
  * Staff sign up a small shop in one step (Admin ▸ Shops ▸ Onboard a shop),
  * for shopkeepers who don't use a computer: account (phone), shop name and
  * address, the shop's map point and delivery radius, and optionally a
- * starter list of shared items (quantity 0 until the shop fills it in).
+ * starter list of shared items (quantity 0 until the shop fills it in):
+ * product_ids one by one, starter_categories for the everyday items of whole
+ * categories.
  *
  * The shopkeeper then signs in on their phone with a WhatsApp OTP and only
  * keeps quantities right (seller panel ▸ My shop).
@@ -66,9 +68,14 @@ export async function onboardShop(body = {}, admin = null) {
         });
         const zone = await upsertSellerZone(String(user._id), { coordinates: [lng, lat], radiusKm: body.radius_km, isActive: true, status: 'active' });
         if (!zone.ok) throw new ShopError(zone.error || 'Delivery area not saved', 400, 'radius_km');
-        const starter = Array.isArray(body.product_ids) && body.product_ids.length
-            ? await addOffers(user._id, body.product_ids.map((id) => ({ product_id: String(id), stock: 0 })), { by: 'admin' })
-            : { added: 0, skipped: [] };
+        const list = (v) => (Array.isArray(v) ? v.map(String) : []);
+        const items = [...new Set([...list(body.product_ids), ...await everydayItems(list(body.starter_categories))])].map((id) => ({ product_id: id, stock: 0 }));
+        const starter = { added: 0, skipped: [] };
+        for (let i = 0; i < items.length; i += AT_ONCE) {
+            const some = await addOffers(user._id, items.slice(i, i + AT_ONCE), { by: 'admin' });
+            starter.added += some.added;
+            starter.skipped.push(...some.skipped);
+        }
         return {
             seller_id: String(user._id),
             phone,

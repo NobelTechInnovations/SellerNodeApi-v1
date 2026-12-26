@@ -18,6 +18,9 @@ import ListingCheck from '../../models/products/listingCheck.js';
 import { aiSetup, completeJson } from '../ai/ai.js';
 import { reviewSettings } from '../settings/reviewSettings.js';
 import { checkMainPhoto, checkPhotosDue, photoForAi, photoIsQuick } from './mainImage.js';
+import { brandHold } from './brandRules.js';
+import Brand from '../../models/shops/brand.js';
+import BrandPermission from '../../models/shops/brandPermission.js';
 
 /*
  * Automatic listing review. A product that goes "in-review" (a seller's save or
@@ -39,12 +42,15 @@ import { checkMainPhoto, checkPhotosDue, photoForAi, photoIsQuick } from './main
  *      @oykloom/events) holds the listing for Oykloom's team, with or without AI.
  *      Once staff approve it, or if it was on sale before the rule, later changes
  *      go straight back unless it turns into another restricted kind.
- *   5. AI (when staff have set it up, Settings ▸ AI): a policy check for items
+ *   5. Brand: a brand that isn't open to every shop holds the listing until staff
+ *      approve the seller's paper for it, once (brandRules.js). What was on sale
+ *      before the rule stays on sale.
+ *   6. AI (when staff have set it up, Settings ▸ AI): a policy check for items
  *      that can't be sold, likely counterfeits, abuse, off-platform contact or a
  *      photo of something else. A flag holds the listing for Oykloom's team;
  *      nothing is rejected by AI alone. If the AI is down, it is tried 3 times
  *      and then the rules decide.
- *   6. Everything else goes live by itself. A new product waits out the review
+ *   7. Everything else goes live by itself. A new product waits out the review
  *      time first (Settings ▸ Review, 30 minutes, counted from when it was sent,
  *      or sent again after changes were asked for), so it never appears the
  *      instant it is sent and staff can look; a change to a product that was
@@ -353,10 +359,19 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
     const photoLater = !broken.length && aiMode === 'background' && !photoIsQuick(listing.imageDoc);
     const photo = broken.length || photoLater ? null : await checkMainPhoto(listing.imageDoc).catch((err) => { logger.warn(`[listing-review] ${productId}: photo not checked (${err.message})`); return null; });
     const quality = qualityPoints(listing, { photo, twin: broken.length || wasLive ? null : await findTwin(listing, photo) });
-    const fix = wasLive ? broken : [...broken, ...quality.fix];
+    const fix = wasLive ? [...broken] : [...broken, ...quality.fix];
     const allowed = prior?.allowed || [];
     const restricted = restrictedIn(listing).filter((g) => !allowed.includes(g.code));
-    const base = { hash, allowed, reasons: [], warnings: quality.warnings, flags: [], hold: null, by: 'auto', note: '', staff_id: null, ai: 'off', ai_tries: 0, submitted_at: submittedAt, ready_at: null };
+    // On sale since before the brand rule and not noted yet (noteBrandsOnSale): the brand it has is fine.
+    const beforeRule = wasLive && !prior?.brands_allowed;
+    let brand = await brandHold({ brand: product.brand, title: listing.title, sellerId: listing.seller?.id, allowed: prior?.brands_allowed || [] });
+    const brandsAllowed = beforeRule ? (brand ? [brand.key] : []) : prior?.brands_allowed || [];
+    if (beforeRule) brand = null;
+    if (brand?.state === 'refused') fix.push(`Oykloom didn’t accept your paper for the brand “${brand.name}”${brand.note ? `: ${brand.note}` : ''}. Send another paper, or take this listing away.`.replace(/\.\. /, '. '));
+    const base = {
+        hash, allowed, brands_allowed: brandsAllowed, brand_wait: null, reasons: [], warnings: quality.warnings, flags: [], hold: null, by: 'auto', note: '', staff_id: null,
+        ai: 'off', ai_tries: 0, submitted_at: submittedAt, ready_at: null,
+    };
 
     let next = 'in-review';
     let check;
@@ -378,7 +393,7 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
         check = { ...base, result: 'fix', by: 'staff', note: prior.note, staff_id: prior.staff_id, reasons: [prior.note || 'Change the listing as Oykloom’s team asked, then send it again.'] };
     } else if (fix.length) {
         next = 'varification_failed';
-        check = { ...base, result: 'fix', reasons: fix };
+        check = { ...base, result: 'fix', reasons: fix, ...(brand ? { brand_wait: { key: brand.key, name: brand.name, state: brand.state } } : {}) };
     } else if (photoLater) {
         check = { ...base, result: 'waiting', ai: 'pending', ai_tries: sameContent ? prior.ai_tries || 0 : 0 };
         followUp = true;
@@ -386,6 +401,8 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
         check = { ...base, result: 'held', hold: 'seller', flags: ['The seller account isn’t approved yet.'] };
     } else if (restricted.length) {
         check = { ...base, result: 'held', hold: 'restricted', flags: restrictedText(restricted) };
+    } else if (brand) {
+        check = { ...base, result: 'held', hold: 'brand', flags: [brand.text], brand_wait: { key: brand.key, name: brand.name, state: brand.state } };
     } else {
         const setup = await aiSetup();
         if (!setup || !setup.review) {
@@ -495,6 +512,7 @@ export async function reviewDue({ limit = 20, logger = console, now = Date.now()
     const { listing_auto_publish: auto } = await reviewSettings();
     const due = [];
     const sellerHeld = [];
+    const brandHeld = [];
     for (const p of products) {
         const c = checks.get(p.product_id);
         if (!c || !c.content_at || +p.updatedAt > +c.content_at) due.push(p.product_id);
@@ -502,6 +520,20 @@ export async function reviewDue({ limit = 20, logger = console, now = Date.now()
         else if (c.result === 'passed' && (!c.ready_at || now >= +c.ready_at || !auto)) due.push(p.product_id); // the review time is over
         else if (c.hold === 'off' && auto) due.push(p.product_id);
         else if (c.hold === 'seller') sellerHeld.push(p.product_id);
+        else if (c.hold === 'brand') brandHeld.push([p.product_id, c]);
+    }
+    if (brandHeld.length) {
+        // Held for a brand: checked again once staff judged the brand or answered a paper for it.
+        const keys = [...new Set(brandHeld.map(([, c]) => c.brand_wait?.key).filter(Boolean))];
+        const [brands, papers] = await Promise.all([
+            Brand.find({ $or: [{ key: { $in: keys } }, { aliases: { $in: keys } }] }, { key: 1, aliases: 1, updatedAt: 1 }).lean(),
+            BrandPermission.find({ brand_key: { $in: keys } }, { brand_key: 1, updatedAt: 1 }).lean(),
+        ]);
+        for (const [id, c] of brandHeld) {
+            const k = c.brand_wait?.key;
+            const changed = [...brands.filter((b) => b.key === k || b.aliases?.includes(k)), ...papers.filter((x) => x.brand_key === k)];
+            if (!k || changed.some((x) => +x.updatedAt > +c.checked_at)) due.push(id);
+        }
     }
     if (sellerHeld.length) {
         // Held until the seller is approved: only the newly approved ones are checked again.
@@ -562,6 +594,28 @@ export async function noteRestrictedOnSale({ logger = console } = {}) {
     return found;
 }
 
+/**
+ * Products that were on sale before the brand rule stay on sale: each keeps the
+ * brand it has, and a brand nobody has judged goes on the staff's list once.
+ * Returns how many had a brand that would have waited.
+ */
+export async function noteBrandsOnSale({ logger = console } = {}) {
+    const todo = (await ListingCheck.find({ live_at: { $ne: null }, brands_allowed: null }, { product_id: 1 }).lean()).map((c) => c.product_id);
+    let found = 0;
+    for (const id of todo) {
+        const [product, text] = await Promise.all([
+            Product.findOne({ product_id: id, deleted_at: null, catalog: { $ne: 'shared' } }, { brand: 1 }).lean(),
+            ProductDescription.findOne({ product_id: id }, { title: 1 }).lean(),
+        ]);
+        if (!product) continue;
+        const brand = await brandHold({ brand: product.brand, title: text?.title });
+        if (brand) found += 1;
+        await ListingCheck.updateOne({ product_id: id, brands_allowed: null }, { $set: { brands_allowed: brand ? [brand.key] : [] } });
+    }
+    if (found) logger.log(`[listing-review] ${found} product(s) on sale have a brand to judge: Small shops ▸ Brands`);
+    return found;
+}
+
 /** The warnings of a product that is already live, once its photo has been looked at. */
 async function refreshWarnings(productId, photo) {
     const product = await Product.findOne({ product_id: productId, deleted_at: null, catalog: { $ne: 'shared' } }).lean();
@@ -584,7 +638,7 @@ export function startListingReview({ logger = console } = {}) {
             if (stopped || mongoose.connection.readyState !== 1) continue;
             try {
                 if (!(await lease.acquire())) continue;
-                if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); }
+                if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); await noteBrandsOnSale({ logger }); }
                 const n = await reviewDue({ logger });
                 if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
                 // Main photos of products listed before the photo check, a few at a time.
@@ -608,13 +662,16 @@ export async function recordStaffDecision(productId, status, { note = '', staffI
     const product = await Product.findOne({ product_id: productId }).lean();
     if (!product) return;
     const listing = await loadListing(product);
-    const prior = await ListingCheck.findOne({ product_id: productId }, { allowed: 1 }).lean();
+    const prior = await ListingCheck.findOne({ product_id: productId }, { allowed: 1, brands_allowed: 1 }).lean();
     const result = status === 'published' ? 'live' : status === 'varification_failed' ? 'fix' : 'held';
     const cleanNote = String(note || '').trim().slice(0, 500);
     const now = new Date();
     if (result === 'live') await ListingCheck.updateOne({ product_id: productId, live_at: null }, { $set: { live_at: now } });
     // Staff put it on sale: they allow the restricted kinds it has now.
     const allowed = result === 'live' ? [...new Set([...(prior?.allowed || []), ...restrictedIn(listing).map((g) => g.code)])] : null;
+    // And the brand it has, for this listing only.
+    const brand = result === 'live' ? await brandHold({ brand: product.brand, title: listing.title, sellerId: listing.seller?.id }) : null;
+    const brandsAllowed = [...new Set([...(prior?.brands_allowed || []), ...(brand ? [brand.key] : [])])];
     await ListingCheck.updateOne(
         { product_id: productId },
         {
@@ -622,7 +679,7 @@ export async function recordStaffDecision(productId, status, { note = '', staffI
             $set: {
                 ready_at: null,
                 result,
-                ...(allowed ? { allowed, flags: [] } : {}),
+                ...(allowed ? { allowed, brands_allowed: brandsAllowed, brand_wait: null, flags: [] } : {}),
                 hold: result === 'held' ? 'staff' : null,
                 reasons: result === 'fix' && cleanNote ? [cleanNote] : [],
                 by: 'staff',
@@ -668,6 +725,12 @@ export function sellerView(status, check) {
         if (check?.hold === 'seller') return view('seller', 'Goes live once your seller account is approved.');
         if (check?.hold === 'off') return view('team', 'Every check passed. Oykloom’s team puts it live after a look.');
         if (check?.hold === 'restricted') return view('team', 'Oykloom’s team looks at tobacco, alcohol and medicines before they go on sale. You don’t need to do anything.');
+        if (check?.hold === 'brand') {
+            const name = check.brand_wait?.name || '';
+            return view('team', check.brand_wait?.state === 'waiting'
+                ? `Oykloom’s team is checking your paper for the brand “${name}”. You don’t need to do anything.`
+                : `“${name}” can be sold only by sellers who have the brand’s permission. Add the brand’s paper (an invoice or a letter) on the Edit page. Oykloom’s team then checks it.`);
+        }
         if (check?.hold) return view('team', 'Oykloom’s team is taking a closer look at this listing.');
         if (check?.result === 'passed' && check.ready_at) {
             return view('scheduled', `Checked and in order. It goes live by itself ${whenLive(check.ready_at)}.`, { live_at: check.ready_at });

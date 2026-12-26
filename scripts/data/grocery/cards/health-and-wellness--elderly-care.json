@@ -1,0 +1,9 @@
+{
+  "department": "Health & Wellness",
+  "section": "Elderly Care",
+  "items": {
+    "Adult Diapers": [
+      {"key":"friends-adult-diapers-2-pcs","brand":"Friends","title":"Friends Adult Diapers","size":"2 pcs","barcode":"8906008233254","from":"openfoodfacts"}
+    ]
+  }
+}

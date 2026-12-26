@@ -1,0 +1,16 @@
+{
+  "department": "Home & Kitchen",
+  "section": "Home Decor",
+  "items": {
+    "Candles & Diyas": [
+      {"key":"birthday-candles-24-pcs","brand":null,"title":"Birthday Candles","size":"24 pcs","loose":true,"from":"own"},
+      {"key":"tea-light-candles-10-pcs","brand":null,"title":"Tea Light Candles","size":"10 pcs","loose":true,"from":"own"},
+      {"key":"tea-light-candles-50-pcs","brand":null,"title":"Tea Light Candles","size":"50 pcs","loose":true,"from":"own"},
+      {"key":"white-candles-6-pcs","brand":null,"title":"White Candles","size":"6 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"white-candles-12-pcs","brand":null,"title":"White Candles","size":"12 pcs","loose":true,"from":"own"}
+    ],
+    "Showpieces & Idols": [
+      {"key":"clay-piggy-bank-gullak-1-pc","brand":null,"title":"Clay Piggy Bank (Gullak)","size":"1 pc","loose":true,"from":"own"}
+    ]
+  }
+}

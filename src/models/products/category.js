@@ -16,6 +16,11 @@ const categorySchema = new mongoose.Schema({
   thumbnail: {
     type: String // URL or path to the image
   },
+  // A neutral drawing that stands in for the photo of a shared item without one
+  // (scripts/seedSharedCatalog.js --photos). Not the category's own picture.
+  stand_in: {
+    type: String
+  },
   image_gallery: [{
     type: String // Array of image URLs or paths
   }],

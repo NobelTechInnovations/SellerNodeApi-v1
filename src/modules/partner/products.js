@@ -19,6 +19,7 @@ import PartnerListing from '../../models/partner/partnerListing.js';
 import { PartnerError } from './oauth.js';
 import { ensureSeqs, pendingBySku } from './orders.js';
 import { reviewAfterSave, checksFor, sellerView } from '../../services/catalog/listingReview.js';
+import { brandSaid } from '../../services/catalog/brandRules.js';
 
 /** What the partner app shows for a listing Oykloom sent back: the review's reasons in one line. */
 export const reasonOf = (check) => {
@@ -175,13 +176,14 @@ function oneAtATime(fn) {
     return run;
 }
 
-async function createProduct(title, category, body) {
+async function createProduct(title, category, said) {
     for (let attempt = 0; ; attempt += 1) {
         const slug = await uniqueSlug(title);
         try {
             return await Product.create({
                 category_id: category._id,
-                brand: String(body.brand || '').trim() || undefined,
+                brand: said.brand,
+                no_brand: said.no_brand,
                 condition: 'new',
                 status: 'draft',
                 slug,
@@ -257,8 +259,11 @@ export async function upsertProduct(link, externalId, body = {}) {
     let product = listing ? await Product.findOne({ product_id: listing.product_id, deleted_at: null }) : null;
     const created = !product;
     const title = body.title.trim();
+    // Partner apps don't know the "no brand" tick and are never refused: nothing or "Generic"
+    // means no brand; a brand that needs permission waits for staff (listingReview.js).
+    const said = await brandSaid({ brand: body.brand });
     if (!product) {
-        product = await oneAtATime(() => createProduct(title, category, body));
+        product = await oneAtATime(() => createProduct(title, category, said));
         await ProductSellerSKU.create({ product_id: product.product_id, seller_id: link.seller_id, product: product._id });
     }
     const productId = product.product_id;
@@ -292,7 +297,7 @@ export async function upsertProduct(link, externalId, body = {}) {
     const selling = Math.min(...variants.map((v) => num(v.price)));
     const metaSet = {
         weight: Math.max(...variants.map((v) => num(v.packed_weight_g))),
-        brand_details: { name: content.brand, manufacturer: content.manufacturer, packer: content.packer },
+        brand_details: { name: said.brand || '', manufacturer: content.manufacturer, packer: content.packer },
         has_variations: variable,
         attributes: metaAttributes,
     };
@@ -352,7 +357,8 @@ export async function upsertProduct(link, externalId, body = {}) {
     }
     product.status = status;
     product.category_id = category._id;
-    product.brand = content.brand || undefined;
+    product.brand = said.brand;
+    product.no_brand = said.no_brand;
     product.type = variable ? 'variable' : 'simple';
     product.updatedAt = new Date();
     await product.save();

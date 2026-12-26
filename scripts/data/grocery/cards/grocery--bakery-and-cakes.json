@@ -1,0 +1,37 @@
+{
+  "department": "Grocery",
+  "section": "Bakery & Cakes",
+  "items": {
+    "Cakes & Pastries": [
+      {"key":"bonn-milk-short-cake-57-g","brand":"Bonn","title":"Bonn Milk Short Cake","size":"57 g","barcode":"8904022914951","photo":"https://images.openfoodfacts.org/images/products/890/402/291/4951/front_fr.3.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-butter-cake-28-g","brand":"Britannia","title":"Britannia Gobbles Butter Cake","size":"28 g","barcode":"8901063365919","photo":"https://images.openfoodfacts.org/images/products/890/106/336/5919/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-choco-chill-cake-55-g","brand":"Britannia","title":"Britannia Gobbles Choco Chill Cake","size":"55 g","barcode":"8901063368033","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-fruity-fun-cake-55-g","brand":"Britannia","title":"Britannia Gobbles Fruity Fun Cake","size":"55 g","barcode":"8901063368026","photo":"https://images.openfoodfacts.org/images/products/890/106/336/8026/front_en.17.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-fruity-fun-cake-90-g","brand":"Britannia","title":"Britannia Gobbles Fruity Fun Cake","size":"90 g","barcode":"8901063362376","photo":"https://images.openfoodfacts.org/images/products/890/106/336/2376/front_en.9.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-fruity-fun-cake-100-g","brand":"Britannia","title":"Britannia Gobbles Fruity Fun Cake","size":"100 g","barcode":"8901063365933","photo":"https://images.openfoodfacts.org/images/products/890/106/336/5933/front_en.4.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-orange-bites-cake-50-g","brand":"Britannia","title":"Britannia Gobbles Orange Bites Cake","size":"50 g","barcode":"8901063363786","photo":"https://images.openfoodfacts.org/images/products/890/106/336/3786/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-gobbles-orange-cake-45-g","brand":"Britannia","title":"Britannia Gobbles Orange Cake","size":"45 g","barcode":"8901063362758","photo":"https://images.openfoodfacts.org/images/products/890/106/336/2758/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-nut-and-raisin-romance-cake-60-g","brand":"Britannia","title":"Britannia Nut & Raisin Romance Cake","size":"60 g","barcode":"8901063362871","photo":"https://images.openfoodfacts.org/images/products/890/106/336/2871/front_en.20.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-treat-croissant-cocoa-creme-45-g","brand":"Britannia","title":"Britannia Treat Croissant Cocoa Creme","size":"45 g","barcode":"8901063032446","photo":"https://images.openfoodfacts.org/images/products/890/106/303/2446/front_en.25.400.jpg","from":"openfoodfacts"},
+      {"key":"britannia-treat-croissant-mixed-fruit-47-g","brand":"Britannia","title":"Britannia Treat Croissant Mixed Fruit","size":"47 g","barcode":"8901063032484","photo":"https://images.openfoodfacts.org/images/products/890/106/303/2484/front_en.21.400.jpg","from":"openfoodfacts"},
+      {"key":"lotte-choco-pie-23-g","brand":"Lotte","title":"Lotte Choco Pie","size":"23 g","barcode":"8901123001214","photo":"https://images.openfoodfacts.org/images/products/890/112/300/1214/front_en.22.400.jpg","from":"openfoodfacts"},
+      {"key":"lotte-choco-pie-168-g","brand":"Lotte","title":"Lotte Choco Pie","size":"168 g","barcode":"8901123005397","photo":"https://images.openfoodfacts.org/images/products/890/112/300/5397/front_en.16.400.jpg","from":"openfoodfacts"},
+      {"key":"lotte-choco-pie-336-g","brand":"Lotte","title":"Lotte Choco Pie","size":"336 g","barcode":"8901123005403","photo":"https://images.openfoodfacts.org/images/products/890/112/300/5403/front_en.24.400.jpg","from":"openfoodfacts"},
+      {"key":"lotte-choco-pie-504-g","brand":"Lotte","title":"Lotte Choco Pie","size":"504 g","barcode":"8901123005410","photo":"https://images.openfoodfacts.org/images/products/890/112/300/5410/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"parle-happy-happy-cake-30-g","brand":"Parle","title":"Parle Happy Happy Cake","size":"30 g","barcode":"8901719128837","photo":"https://images.openfoodfacts.org/images/products/890/171/912/8837/front_en.3.400.jpg","turn":180,"from":"openfoodfacts"},
+      {"key":"parle-happy-happy-cake-100-g","brand":"Parle","title":"Parle Happy Happy Cake","size":"100 g","barcode":"8901719128530","photo":"https://images.openfoodfacts.org/images/products/890/171/912/8530/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"parle-happy-happy-tutti-frutti-cake-40-g","brand":"Parle","title":"Parle Happy Happy Tutti Frutti Cake","size":"40 g","barcode":"8901719103766","from":"openfoodfacts"},
+      {"key":"pillsbury-cookie-cake-66-g","brand":"Pillsbury","title":"Pillsbury Cookie Cake","size":"66 g","barcode":"8904150502242","photo":"https://images.openfoodfacts.org/images/products/890/415/050/2242/front_en.4.400.jpg","from":"openfoodfacts"},
+      {"key":"pillsbury-cookie-cake-choco-nut-butter-22-g","brand":"Pillsbury","title":"Pillsbury Cookie Cake Choco Nut Butter","size":"22 g","barcode":"8904150502396","photo":"https://images.openfoodfacts.org/images/products/890/415/050/2396/front_en.9.400.jpg","from":"openfoodfacts"},
+      {"key":"priyagold-magic-fruit-cake-150-g","brand":"Priyagold","title":"Priyagold Magic Fruit Cake","size":"150 g","barcode":"8901652141047","photo":"https://images.openfoodfacts.org/images/products/890/165/214/1047/front_en.18.400.jpg","from":"openfoodfacts"},
+      {"key":"sunfeast-dark-fantasy-yumfills-pie-22-g","brand":"Sunfeast","title":"Sunfeast Dark Fantasy Yumfills Pie","size":"22 g","barcode":"8901725014988","from":"openfoodfacts"},
+      {"key":"sunfeast-dark-fantasy-yumfills-pie-132-g","brand":"Sunfeast","title":"Sunfeast Dark Fantasy Yumfills Pie","size":"132 g","barcode":"8901725134686","from":"openfoodfacts"},
+      {"key":"sunfeast-dark-fantasy-yumfills-pie-253-g","brand":"Sunfeast","title":"Sunfeast Dark Fantasy Yumfills Pie","size":"253 g","barcode":"8901725134693","from":"openfoodfacts"},
+      {"key":"sunfeast-dark-fantasy-yumfills-pie-414-g","brand":"Sunfeast","title":"Sunfeast Dark Fantasy Yumfills Pie","size":"414 g","barcode":"8901725134709","from":"openfoodfacts"},
+      {"key":"winkies-chocolate-swiss-roll-cake-165-g","brand":"Winkies","title":"Winkies Chocolate Swiss Roll Cake","size":"165 g","barcode":"8906005618030","photo":"https://images.openfoodfacts.org/images/products/890/600/561/8030/front_fr.3.400.jpg","from":"openfoodfacts"},
+      {"key":"winkies-fruit-cake-130-g","brand":"Winkies","title":"Winkies Fruit Cake","size":"130 g","barcode":"8906005610591","photo":"https://images.openfoodfacts.org/images/products/890/600/561/0591/front_en.4.400.jpg","from":"openfoodfacts"},
+      {"key":"winkies-love-bites-choco-heart-cake-45-g","brand":"Winkies","title":"Winkies Love Bites Choco Heart Cake","size":"45 g","barcode":"8906005610386","photo":"https://images.openfoodfacts.org/images/products/890/600/561/0386/front_en.5.400.jpg","from":"openfoodfacts"},
+      {"key":"winkies-rich-butter-fruit-cake-250-g","brand":"Winkies","title":"Winkies Rich Butter Fruit Cake","size":"250 g","barcode":"8906005618580","photo":"https://images.openfoodfacts.org/images/products/890/600/561/8580/front_en.8.400.jpg","from":"openfoodfacts"}
+    ]
+  }
+}

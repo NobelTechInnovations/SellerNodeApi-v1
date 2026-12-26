@@ -1,0 +1,71 @@
+{
+  "department": "Books & Stationery",
+  "section": "Stationery",
+  "items": {
+    "Pens & Pencils": [
+      {"key":"apsara-platinum-extra-dark-pencils-10-pcs","brand":"Apsara","title":"Apsara Platinum Extra Dark Pencils","size":"10 pcs","starter":true,"from":"shop page"},
+      {"key":"cello-butterflow-ball-pen-blue-1-pc","brand":"Cello","title":"Cello Butterflow Ball Pen Blue","size":"1 pc","draft":true,"from":"unchecked"},
+      {"key":"doms-drawing-pencils-hb-to-10b-6-pcs","brand":"Doms","title":"Doms Drawing Pencils HB to 10B","size":"6 pcs","barcode":"8906073782046","photo":"https://images.openfoodfacts.org/images/products/890/607/378/2046/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"hauser-xo-ball-pen-5-pcs","brand":"Hauser","title":"Hauser XO Ball Pen","size":"5 pcs","barcode":"8901765126511","photo":"https://images.openfoodfacts.org/images/products/890/176/512/6511/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"linc-pentonic-ball-pen-5-pcs","brand":"Linc","title":"Linc Pentonic Ball Pen","size":"5 pcs","barcode":"8904106855248","photo":"https://images.openfoodfacts.org/images/products/890/410/685/5248/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"linc-pentonic-ball-pen-10-pcs","brand":"Linc","title":"Linc Pentonic Ball Pen","size":"10 pcs","barcode":"8904106857587","photo":"https://images.openfoodfacts.org/images/products/890/410/685/7587/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"nataraj-621-hb-pencils-10-pcs","brand":"Nataraj","title":"Nataraj 621 HB Pencils","size":"10 pcs","starter":true,"from":"shop page"},
+      {"key":"pencil-sharpener-1-pc","brand":null,"title":"Pencil Sharpener","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"pencil-sharpener-5-pcs","brand":null,"title":"Pencil Sharpener","size":"5 pcs","loose":true,"from":"own"},
+      {"key":"reynolds-045-fine-carbure-ball-pen-blue-1-pc","brand":"Reynolds","title":"Reynolds 045 Fine Carbure Ball Pen Blue","size":"1 pc","draft":true,"from":"unchecked"},
+      {"key":"white-eraser-1-pc","brand":null,"title":"White Eraser","size":"1 pc","starter":true,"loose":true,"from":"own"},
+      {"key":"white-eraser-5-pcs","brand":null,"title":"White Eraser","size":"5 pcs","loose":true,"from":"own"}
+    ],
+    "Office Supplies": [
+      {"key":"a4-copier-paper-100-pcs","brand":null,"title":"A4 Copier Paper","size":"100 pcs","from":"own"},
+      {"key":"a4-copier-paper-500-pcs","brand":null,"title":"A4 Copier Paper","size":"500 pcs","from":"own"},
+      {"key":"brown-cover-paper-1-roll","brand":null,"title":"Brown Cover Paper","size":"1 roll","starter":true,"loose":true,"from":"own"},
+      {"key":"brown-packing-tape-1-roll","brand":null,"title":"Brown Packing Tape","size":"1 roll","loose":true,"from":"own"},
+      {"key":"camlin-white-glue-45-g","brand":"Camlin","title":"Camlin White Glue","size":"45 g","barcode":"8901425076804","photo":"https://images.openfoodfacts.org/images/products/890/142/507/6804/front_en.10.400.jpg","from":"openfoodfacts"},
+      {"key":"chart-paper-1-pc","brand":null,"title":"Chart Paper","size":"1 pc","loose":true,"from":"own"},
+      {"key":"chart-paper-5-pcs","brand":null,"title":"Chart Paper","size":"5 pcs","loose":true,"from":"own"},
+      {"key":"fevicol-mr-white-adhesive-8-g","brand":"Fevicol","title":"Fevicol MR White Adhesive","size":"8 g","barcode":"8901860630005","from":"openproductsfacts"},
+      {"key":"fevicol-mr-white-adhesive-20-g","brand":"Fevicol","title":"Fevicol MR White Adhesive","size":"20 g","barcode":"8901860630241","starter":true,"from":"openproductsfacts"},
+      {"key":"fevicol-mr-white-adhesive-50-g","brand":"Fevicol","title":"Fevicol MR White Adhesive","size":"50 g","barcode":"8901860630432","photo":"https://images.openproductsfacts.org/images/products/890/186/063/0432/front_en.14.400.jpg","from":"openproductsfacts"},
+      {"key":"fevikwik-instant-adhesive-1-g","brand":"Fevikwik","title":"Fevikwik Instant Adhesive","size":"1 g","starter":true,"from":"shop page"},
+      {"key":"fevikwik-instant-adhesive-3-g","brand":"Fevikwik","title":"Fevikwik Instant Adhesive","size":"3 g","from":"shop page"},
+      {"key":"jute-twine-sutli-1-roll","brand":null,"title":"Jute Twine (Sutli)","size":"1 roll","starter":true,"loose":true,"from":"own"},
+      {"key":"kangaro-no-10-stapler-1-pc","brand":"Kangaro","title":"Kangaro No. 10 Stapler","size":"1 pc","barcode":"8901057310062","photo":"https://images.openproductsfacts.org/images/products/890/105/731/0062/front_en.3.400.jpg","from":"openproductsfacts"},
+      {"key":"kangaro-no-10-y2-stapler-with-staples-1-pc","brand":"Kangaro","title":"Kangaro No. 10-Y2 Stapler with Staples","size":"1 pc","barcode":"8901057321068","photo":"https://images.openproductsfacts.org/images/products/890/105/732/1068/front_en.3.400.jpg","from":"openproductsfacts"},
+      {"key":"paper-clips-100-pcs","brand":null,"title":"Paper Clips","size":"100 pcs","loose":true,"from":"own"},
+      {"key":"paper-envelopes-10-pcs","brand":null,"title":"Paper Envelopes","size":"10 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"paper-envelopes-25-pcs","brand":null,"title":"Paper Envelopes","size":"25 pcs","loose":true,"from":"own"},
+      {"key":"pidilite-m-seal-fast-curing-epoxy-compound-90-g","brand":"Pidilite","title":"Pidilite M-Seal Fast Curing Epoxy Compound","size":"90 g","barcode":"8901834048300","from":"openproductsfacts"},
+      {"key":"rubber-bands-50-g","brand":null,"title":"Rubber Bands","size":"50 g","loose":true,"from":"own"},
+      {"key":"rubber-bands-100-g","brand":null,"title":"Rubber Bands","size":"100 g","loose":true,"from":"own"},
+      {"key":"safety-pins-12-pcs","brand":null,"title":"Safety Pins","size":"12 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"transparent-tape-1-roll","brand":null,"title":"Transparent Tape","size":"1 roll","starter":true,"loose":true,"from":"own"}
+    ],
+    "Art & Craft Supplies": [
+      {"key":"balloons-25-pcs","brand":null,"title":"Balloons","size":"25 pcs","starter":true,"loose":true,"from":"own"},
+      {"key":"balloons-50-pcs","brand":null,"title":"Balloons","size":"50 pcs","loose":true,"from":"own"},
+      {"key":"coloured-chalk-100-pcs","brand":null,"title":"Coloured Chalk","size":"100 pcs","loose":true,"from":"own"},
+      {"key":"fevicol-mr-white-adhesive-100-g","brand":"Fevicol","title":"Fevicol MR White Adhesive","size":"100 g","from":"shop page"},
+      {"key":"fevicol-mr-white-adhesive-200-g","brand":"Fevicol","title":"Fevicol MR White Adhesive","size":"200 g","from":"shop page"},
+      {"key":"fevistik-glue-stick-8-g","brand":"Fevistik","title":"Fevistik Glue Stick","size":"8 g","starter":true,"from":"shop page"},
+      {"key":"fevistik-glue-stick-15-g","brand":"Fevistik","title":"Fevistik Glue Stick","size":"15 g","from":"shop page"},
+      {"key":"gift-wrapping-paper-5-pcs","brand":null,"title":"Gift Wrapping Paper","size":"5 pcs","loose":true,"from":"own"},
+      {"key":"luxor-colour-pens-12-shades-12-pcs","brand":"Luxor","title":"Luxor Colour Pens 12 Shades","size":"12 pcs","barcode":"8901198014294","from":"openproductsfacts"},
+      {"key":"plastic-ruler-15-cm","brand":null,"title":"Plastic Ruler","size":"15 cm","starter":true,"loose":true,"from":"own"},
+      {"key":"plastic-ruler-30-cm","brand":null,"title":"Plastic Ruler","size":"30 cm","starter":true,"loose":true,"from":"own"},
+      {"key":"white-chalk-100-pcs","brand":null,"title":"White Chalk","size":"100 pcs","loose":true,"from":"own"},
+      {"key":"writing-slate-1-pc","brand":null,"title":"Writing Slate","size":"1 pc","loose":true,"from":"own"}
+    ],
+    "Notebooks & Diaries": [
+      {"key":"classmate-a4-long-notebook-single-line-172-pages-1-pc","brand":"Classmate","title":"Classmate A4 Long Notebook Single Line 172 Pages","size":"1 pc","from":"shop page"},
+      {"key":"classmate-king-size-notebook-single-line-172-pages-1-pc","brand":"Classmate","title":"Classmate King Size Notebook Single Line 172 Pages","size":"1 pc","from":"shop page"},
+      {"key":"classmate-king-size-notebook-unruled-172-pages-1-pc","brand":"Classmate","title":"Classmate King Size Notebook Unruled 172 Pages","size":"1 pc","from":"shop page"},
+      {"key":"classmate-long-notebook-single-line-172-pages-1-pc","brand":"Classmate","title":"Classmate Long Notebook Single Line 172 Pages","size":"1 pc","starter":true,"from":"shop page"},
+      {"key":"classmate-small-notebook-single-line-172-pages-1-pc","brand":"Classmate","title":"Classmate Small Notebook Single Line 172 Pages","size":"1 pc","starter":true,"from":"shop page"},
+      {"key":"drawing-book-36-pages","brand":null,"title":"Drawing Book","size":"36 pages","starter":true,"from":"own"},
+      {"key":"hardbound-register-200-pages","brand":null,"title":"Hardbound Register","size":"200 pages","from":"own"},
+      {"key":"long-notebook-ruled-172-pages","brand":null,"title":"Long Notebook Ruled","size":"172 pages","starter":true,"from":"own"},
+      {"key":"small-notebook-ruled-172-pages","brand":null,"title":"Small Notebook Ruled","size":"172 pages","starter":true,"from":"own"}
+    ]
+  }
+}

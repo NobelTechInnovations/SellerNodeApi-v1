@@ -1,0 +1,21 @@
+{
+  "department": "Beauty & Personal Care",
+  "section": "Fragrances",
+  "items": {
+    "Deodorants": [
+      {"key":"axe-signature-deodorant-100-g","brand":"Axe","title":"Axe Signature Deodorant","size":"100 g","barcode":"8901030563201","photo":"https://images.openbeautyfacts.org/images/products/890/103/056/3201/front_en.4.400.jpg","from":"openbeautyfacts"},
+      {"key":"denver-deodorant-body-spray-50-g","brand":"Denver","title":"Denver Deodorant Body Spray","size":"50 g","barcode":"8901450011993","photo":"https://images.openbeautyfacts.org/images/products/890/145/001/1993/front_en.3.400.jpg","from":"openbeautyfacts"},
+      {"key":"denver-hamilton-deodorant-127-g","brand":"Denver","title":"Denver Hamilton Deodorant","size":"127 g","barcode":"8901450007361","photo":"https://images.openbeautyfacts.org/images/products/890/145/000/7361/front_en.7.400.jpg","from":"openbeautyfacts"},
+      {"key":"denver-hamilton-deodorant-165-g","brand":"Denver","title":"Denver Hamilton Deodorant","size":"165 g","barcode":"8901450001246","photo":"https://images.openfoodfacts.org/images/products/890/145/000/1246/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"eva-sweet-fantasy-deodorant-150-ml","brand":"Eva","title":"Eva Sweet Fantasy Deodorant","size":"150 ml","barcode":"8902618012265","photo":"https://images.openfoodfacts.org/images/products/890/261/801/2265/front_en.3.400.jpg","from":"openfoodfacts"},
+      {"key":"fogg-imperial-body-spray-120-ml","brand":"Fogg","title":"Fogg Imperial Body Spray","size":"120 ml","barcode":"8908001158480","photo":"https://images.openbeautyfacts.org/images/products/890/800/115/8480/front_en.6.400.jpg","from":"openbeautyfacts"},
+      {"key":"fogg-marco-body-spray-150-ml","brand":"Fogg","title":"Fogg Marco Body Spray","size":"150 ml","barcode":"8908001158862","photo":"https://images.openfoodfacts.org/images/products/890/800/115/8862/front_en.7.400.jpg","from":"openfoodfacts"},
+      {"key":"nivea-men-fresh-active-deodorant-150-ml","brand":"Nivea","title":"Nivea Men Fresh Active Deodorant","size":"150 ml","barcode":"8904256002820","photo":"https://images.openfoodfacts.org/images/products/890/425/600/2820/front_en.4.400.jpg","from":"openfoodfacts"},
+      {"key":"nivea-pearl-and-beauty-deodorant-150-ml","brand":"Nivea","title":"Nivea Pearl & Beauty Deodorant","size":"150 ml","barcode":"8904256001762","photo":"https://images.openbeautyfacts.org/images/products/890/425/600/1762/front_en.4.400.jpg","from":"openbeautyfacts"},
+      {"key":"nivea-pearl-and-beauty-roll-on-50-ml","brand":"Nivea","title":"Nivea Pearl & Beauty Roll On","size":"50 ml","barcode":"8904256018159","photo":"https://images.openfoodfacts.org/images/products/890/425/601/8159/front_en.3.400.jpg","from":"openfoodfacts"}
+    ],
+    "Perfumes": [
+      {"key":"engage-woman-cool-aqua-no-gas-perfume-spray-100-ml","brand":"Engage","title":"Engage Woman Cool Aqua No Gas Perfume Spray","size":"100 ml","barcode":"8905110001096","photo":"https://images.openbeautyfacts.org/images/products/890/511/000/1096/front_en.3.400.jpg","from":"openbeautyfacts"}
+    ]
+  }
+}
