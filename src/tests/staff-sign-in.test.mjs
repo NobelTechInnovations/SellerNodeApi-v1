@@ -298,3 +298,46 @@ test('the owner can’t give staff one of the old passwords either, and longer e
     assert.equal((await api('POST', `/staff/${ravi._id}/password`, { token, password: OLD_PASSWORDS[1] })).status, 400);
     assert.equal((await add('a good password')).status, 201);
 });
+
+// ─── The other services hear of every change (staff.changed), so somebody removed is out everywhere at once.
+const told = async () => (await mongoose.connection.db.collection('outbox_events').find({ type: 'staff.changed' }).sort({ created_at: 1, _id: 1 }).toArray()).map((e) => {
+    const { data } = JSON.parse(e.payload);
+    assert.deepEqual([e.topic, e.key], ['oykloom.settings', data.staff_id]);
+    return data;
+});
+const forget = () => mongoose.connection.db.collection('outbox_events').deleteMany({});
+
+test('a new person, a new role, switched off, a new password: each is told to the other services, without the password', async () => {
+    const owner = await staff('owner@oykloom.test', { role: 'super_admin' });
+    const { token } = (await signIn('owner@oykloom.test', 'the first password')).body.data;
+    await forget();
+    const made = await api('POST', '/staff', { token, name: 'Ravi', email: 'ravi@oykloom.test', password: 'a good password', role: 'admin' });
+    const id = String(made.body.data.staff.id);
+    await api('PATCH', `/staff/${id}`, { token, role: 'support' });
+    await api('POST', `/staff/${id}/password`, { token, password: 'another password' });
+    await api('PATCH', `/staff/${id}`, { token, active: false });
+    const news = await told();
+    assert.deepEqual(news.map((n) => [n.staff_id === id, n.role, n.active, Boolean(n.signed_out_before)]), [[true, 'admin', true, false], [true, 'support', true, false], [true, 'support', true, true], [true, 'support', false, true]]);
+    assert.ok(news.every((n, i) => i === 0 || Date.parse(n.at) >= Date.parse(news[i - 1].at)), 'newest last');
+    assert.deepEqual(Object.keys(news[0]).sort(), ['active', 'at', 'role', 'signed_out_before', 'staff_id']);
+
+    await forget();
+    assert.equal(await choose(await linkByEmail('owner@oykloom.test'), 'chosen by the owner'), 200);
+    assert.deepEqual((await told()).map((n) => [n.staff_id, Boolean(n.signed_out_before)]), [[String(owner._id), true]]);
+});
+
+test('the script on the server tells of the new owner and of the old accounts it switches off', async () => {
+    const old = await staff('admin@example.com', { role: 'super_admin' });
+    await forget();
+    assert.equal((await script('--email', 'me@oykloom.test', '--name', 'Me', '--write')).code, 0);
+    const me = await Admin.findOne({ email: 'me@oykloom.test' }).lean();
+    assert.deepEqual((await told()).map((n) => [n.staff_id, n.role, n.active]).sort(), [[String(old._id), 'super_admin', false], [String(me._id), 'super_admin', true]].sort());
+});
+
+test('at every start everybody is told of once more', async () => {
+    const { tellOfEverybody } = await import('../services/admin/staffNews.js');
+    const [a, b] = [await staff('a@oykloom.test'), await staff('b@oykloom.test', { active: false })];
+    await forget();
+    await tellOfEverybody();
+    assert.deepEqual((await told()).map((n) => [n.staff_id, n.active]).sort(), [[String(a._id), true], [String(b._id), false]].sort());
+});

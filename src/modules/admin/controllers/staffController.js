@@ -4,6 +4,7 @@ import { ADMIN_ROLES } from '@oykloom/events';
 import Admin from '../../../models/admin/Admin.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { hashPassword } from '../../../utils/password.js';
+import { tellOfStaff } from '../../../services/admin/staffNews.js';
 import { passwordProblem, SAME_EMAIL, savePassword } from '../../../services/admin/staffPasswords.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -47,6 +48,7 @@ export const createStaff = async (req, res) => {
         const admin = await Admin.create({
             name, email, role, password: await hashPassword(password), created_by: req.admin._id,
         });
+        await tellOfStaff(admin);
         return sendSuccess(res, 'Staff account created', { staff: view(admin) }, 201);
     } catch (err) {
         if (err.code === 11000) return sendError(res, 'A staff account with this email already exists', null, 409);
@@ -83,6 +85,7 @@ export const updateStaff = async (req, res) => {
 
     Object.assign(target, next);
     await target.save();
+    await tellOfStaff(target);
     return sendSuccess(res, 'Staff account updated', { staff: view(target) });
 };
 

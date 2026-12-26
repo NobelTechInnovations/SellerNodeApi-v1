@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline';
 import mongoose from 'mongoose';
 import Admin from '../src/models/admin/Admin.js';
 import { hashPassword } from '../src/utils/password.js';
+import { tellOfEverybody } from '../src/services/admin/staffNews.js';
 import { adminPanelUrl, makePasswordLink, SAME_EMAIL } from '../src/services/admin/staffPasswords.js';
 
 // The accounts of the old seed script, whose passwords were in the code.
@@ -60,6 +61,7 @@ try {
         Object.assign(owner, { role: 'super_admin', active: true, ...(name ? { name } : {}) });
         await owner.save();
         await Admin.updateMany({ _id: { $in: old.map((o) => o._id) } }, { $set: { active: false } });
+        await tellOfEverybody({ _id: { $in: [owner._id, ...old.map((o) => o._id)] } }); // sent by the running service
         const { url } = await makePasswordLink({ _id: owner._id });
         console.log(`Done:\n${plan}\n\nOpen this link within 1 hour to choose the password for ${owner.email}. It works once; don’t share it:\n\n${url}\n`);
         if (found) console.log('A password you already have keeps working until you use the link.');

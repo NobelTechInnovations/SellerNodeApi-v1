@@ -23,6 +23,7 @@ import { startListingReview } from './src/services/catalog/listingReview.js';
 import { startLetterSizes } from './src/services/catalog/letterSizes.js';
 import { startSellerReview } from './src/services/sellers/sellerReview.js';
 import { startSettings } from './src/services/settings/platformSettings.js';
+import { startStaffNews } from './src/services/admin/staffNews.js';
 
 const SERVICE = 'seller-service';
 const app = express();
@@ -42,6 +43,7 @@ app.use(logger);
 connectDB();
 startEvents();
 startSettings(); // fees and keys staff saved in the admin panel
+startStaffNews(); // the other services know who works here
 
 // Buyer behaviour (userevents) expires after the period the Privacy page states.
 const keepBehaviour = () => ensureTtlIndex(mongoose.connection.db, 'userevents', 'created_at', behaviorRetentionDays())

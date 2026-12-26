@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import Admin from '../../models/admin/Admin.js';
 import { hashPassword } from '../../utils/password.js';
 import { sendEmail } from '../messaging/email.js';
+import { tellOfStaff } from './staffNews.js';
 
 /*
  * Passwords for the admin console (22 Dec 2026). Staff choose their own with a one-time link, so nobody
@@ -37,11 +38,13 @@ export function adminPanelUrl() {
 
 /** Saves a new password; sessions and links from before it are over. → the account, or null when nobody matches. */
 export async function savePassword(filter, password) {
-    return Admin.findOneAndUpdate(
+    const admin = await Admin.findOneAndUpdate(
         filter,
         { $set: { password: await hashPassword(password), password_changed_at: new Date() }, $unset: { password_link: 1 } },
         { new: true },
     );
+    if (admin) await tellOfStaff(admin);
+    return admin;
 }
 
 /** A new one-time link for the account that matches. → { admin, url }, or null when nobody does. */
