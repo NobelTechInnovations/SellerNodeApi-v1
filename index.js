@@ -2,7 +2,7 @@ import 'dotenv/config';
 import './src/log.js'; // first: from here on every line is one of ours
 import { ensureTtlIndex, behaviorRetentionDays, corsOptions, createLife, staffLog } from '@oykloom/events';
 import { refuseOperators } from '@oykloom/events/guard';
-import { seeCalls } from '@oykloom/events/see';
+import { seeCalls, tryLater } from '@oykloom/events/see';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
@@ -86,6 +86,7 @@ app.get('/health', async (req, res) => {
     });
 });
 
+app.use(tryLater()); // the database is away or too slow
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5020;
