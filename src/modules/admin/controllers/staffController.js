@@ -2,6 +2,7 @@
 import mongoose from 'mongoose';
 import { ADMIN_ROLES } from '@oykloom/events';
 import Admin from '../../../models/admin/Admin.js';
+import StaffAction from '../../../models/admin/StaffAction.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { hashPassword } from '../../../utils/password.js';
 import { tellOfStaff } from '../../../services/admin/staffNews.js';
@@ -27,6 +28,18 @@ async function wouldLeaveNoOwner(target, next) {
 export const listStaff = async (req, res) => {
     const staff = await Admin.find({}, PUBLIC).sort({ role: 1, name: 1 }).lean();
     return sendSuccess(res, 'OK', { staff: staff.map(view), roles: ADMIN_ROLES });
+};
+
+/** What staff changed, newest first: ?staff=<id>&page=&limit= */
+export const listActivity = async (req, res) => {
+    const limit = Math.min(100, Math.max(1, Math.round(Number(req.query.limit)) || 50));
+    const page = Math.max(1, Math.round(Number(req.query.page)) || 1);
+    const filter = req.query.staff ? { staff_id: String(req.query.staff) } : {};
+    const [actions, total] = await Promise.all([
+        StaffAction.find(filter).sort({ at: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+        StaffAction.countDocuments(filter),
+    ]);
+    return sendSuccess(res, 'OK', { actions: actions.map(({ _id, ...a }) => ({ id: _id, ...a })), total, page, pages: Math.max(1, Math.ceil(total / limit)) });
 };
 
 export const createStaff = async (req, res) => {

@@ -387,6 +387,7 @@ export async function markPayoutPaid(paymentId, input = {}, admin = null) {
 export const processSellerPayment = async (req, res) => {
   try {
     const payment = await markPayoutPaid(req.body?.paymentId, req.body || {}, req.admin);
+    res.locals.about = String(payment._id); // for the list of what staff did
     return res.status(200).json({
       success: true,
       message: 'Payout marked as paid',

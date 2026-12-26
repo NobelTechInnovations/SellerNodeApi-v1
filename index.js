@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { ensureTtlIndex, behaviorRetentionDays, corsOptions } from '@oykloom/events';
+import { ensureTtlIndex, behaviorRetentionDays, corsOptions, staffLog } from '@oykloom/events';
 import { refuseOperators } from '@oykloom/events/guard';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import logger from './src/middleware/logger.js';
 import errorHandler from './src/middleware/errorHandler.js';
 import connectDB from './src/config/db.js';
+import { bus } from './src/events/bus.js';
 import { startEvents, eventsStatus, stopEvents } from './src/events/index.js';
 import { startPayoutScheduler } from './src/services/payouts/payoutService.js';
 import { startSlaScheduler } from './src/services/orders/slaScheduler.js';
@@ -37,6 +38,7 @@ app.use(/^\/v1\/seller\/product\/[^/]+\/story(\/preview)?$/, express.json({ limi
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(refuseOperators);
+app.use(staffLog({ service: SERVICE, publish: bus.publish })); // Admin ▸ Staff ▸ What staff did
 app.use(cookieParser());
 app.use(logger);
 

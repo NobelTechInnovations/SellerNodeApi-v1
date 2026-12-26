@@ -9,6 +9,7 @@ import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
 import { storeReview, storeReviewHold } from './reviewEvents.js';
 import { storeRefund } from './refundEvents.js';
+import { storeStaffAction } from './staffEvents.js';
 
 let catalogPublisher = null;
 
@@ -82,6 +83,9 @@ export function startEvents() {
             [EVENTS.REVIEW_HOLD_CHANGED]: storeReviewHold,
         },
     });
+
+    // What staff changed, in every service → Admin ▸ Staff ▸ What staff did.
+    bus.subscribe({ group: 'staff', topics: [TOPICS.STAFF], handlers: { [EVENTS.STAFF_ACTED]: storeStaffAction } });
 }
 
 export async function eventsStatus() {
