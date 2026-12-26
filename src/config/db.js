@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import 'dotenv/config';
+import { connectDatabase } from '@oykloom/events/see';
 
 const connectDB = async () => {
     try {
@@ -10,7 +11,7 @@ const connectDB = async () => {
         
         console.log('Attempting to connect to MongoDB...');
          
-        const conn = await mongoose.connect(mongoURI);
+        await connectDatabase(mongoose, mongoURI);
         
         // Add connection event listeners
         mongoose.connection.on('error', (err) => {
@@ -25,7 +26,7 @@ const connectDB = async () => {
             console.log('MongoDB reconnected');
         });
         
-        console.log(`MongoDB Connected: ${conn.connection.host}`);
+        console.log(`MongoDB Connected: ${mongoose.connection.host}`);
     } catch (error) {
         console.error('MongoDB connection error:', error.message);
         console.error('Error details:', error);
