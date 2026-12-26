@@ -6,6 +6,7 @@ import express from 'express';
 import multer from 'multer';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
 import { guardedUpload } from '@oykloom/events/guard';
+import { createAttempts } from '@oykloom/events/fast';
 import auth from '../../../middleware/auth.js';
 import { media } from '../../../utils/s3Service.js';
 
@@ -19,18 +20,7 @@ const FOLDERS = {
     documents: ['pdf', 'jpg', 'png'],
 };
 
-// Uploads per seller in the current hour (one seller-service instance, so memory is enough).
-const counts = new Map();
-function overLimit(sellerId) {
-    const hour = Math.floor(Date.now() / 3600000);
-    const key = `${sellerId}:${hour}`;
-    const n = (counts.get(key) || 0) + 1;
-    counts.set(key, n);
-    if (counts.size > 5000) {
-        for (const k of counts.keys()) if (!k.endsWith(`:${hour}`)) counts.delete(k);
-    }
-    return n > HOURLY_LIMIT;
-}
+const uploads = createAttempts({ prefix: 'uploads', windowSec: 3600 }); // counted for all copies together
 
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 
@@ -55,7 +45,7 @@ router.post('/', auth, (req, res, next) => {
     if (!type || !allowed.includes(type)) {
         return fail(res, 400, folder === 'documents' ? 'Use a PDF, JPG or PNG file' : 'Use a JPG, PNG or WebP photo');
     }
-    if (overLimit(String(req.user._id))) {
+    if (await uploads.add(req.user._id) > HOURLY_LIMIT) {
         return fail(res, 429, 'Too many uploads in the last hour. Please try again later');
     }
 

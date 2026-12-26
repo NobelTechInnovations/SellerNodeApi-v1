@@ -53,7 +53,7 @@ import { aiSetup } from '../ai/ai.js';
  * SETTINGS_SECRET and are never sent back to a browser, only masked.
  */
 
-const sync = createSettingsSync({ db: { collection: (name) => mongoose.connection.db.collection(name) } });
+const sync = createSettingsSync({ service: 'seller-service', db: { collection: (name) => mongoose.connection.db.collection(name) } });
 const syncer = () => sync;
 
 export class SettingsError extends Error {
