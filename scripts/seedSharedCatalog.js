@@ -383,7 +383,7 @@ export async function seedDrawings(drawings, { write = false, log = console.log,
 
 // ───────────── taking it out again
 
-/** Takes out what this script loaded: cards that no shop has, nobody ordered and staff didn't change; their brands; the drawings. → { cards, kept, brands, drawings } */
+/** Takes out what this script loaded: cards that no shop has, nobody ordered and staff didn't change; their brands; the drawings no item needs any more. → { cards, kept, brands, drawings } */
 export async function removeCatalog({ write = false, log = console.log, media = null } = {}) {
     const s = { cards: 0, kept: 0, brands: 0, drawings: 0 };
     const now = await sharedNow({ seed_tag: SEED_TAG });
@@ -397,7 +397,9 @@ export async function removeCatalog({ write = false, log = console.log, media = 
     const asked = new Set(await BrandPermission.distinct('brand_key'));
     const brands = (await Brand.find({ seed_tag: SEED_TAG, decided_by: null }).lean()).filter((b) => ![b.key, ...(b.aliases || [])].some((k) => stillSold.has(k) || asked.has(k)));
     s.brands = brands.length;
-    const drawn = media ? (await Category.find({ stand_in: { $nin: [null, ''] } }, { stand_in: 1 }).lean()).filter((c) => media.keyFromUrl(c.stand_in)?.startsWith(`${DRAWING_FOLDER}/`)) : [];
+    const lived = await Category.find({ _id: { $in: await Product.distinct('category_id', { catalog: 'shared', deleted_at: null, product_id: { $nin: out } }) } }, { ancestors: 1 }).lean();
+    const needed = new Set(lived.flatMap((c) => [c._id, ...(c.ancestors || [])].map(String))); // an item without a photo shows its category's drawing, or its section's
+    const drawn = media ? (await Category.find({ stand_in: { $nin: [null, ''] } }, { stand_in: 1 }).lean()).filter((c) => !needed.has(String(c._id)) && media.keyFromUrl(c.stand_in)?.startsWith(`${DRAWING_FOLDER}/`)) : [];
     s.drawings = drawn.length;
     if (write) {
         for (let i = 0; i < out.length; i += 500) {

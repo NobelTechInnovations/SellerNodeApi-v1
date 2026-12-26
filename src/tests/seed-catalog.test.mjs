@@ -318,6 +318,24 @@ test('categories get a neutral drawing for items without a photo; one that staff
     assert.equal((await Category.findOne({ slug: 'veg' }).lean()).stand_in, '/media/own.webp');
 });
 
+test('a drawing stays while an item that stays needs it, its category’s or its section’s', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>';
+    const drawings = [{ path: CHIPS.slice(0, 2), svg }, { path: VEG, svg }];
+    await load(list([lays(), onion()]));
+    await seed.seedDrawings(drawings, { write: true, log, media: store() });
+    const shop = new mongoose.Types.ObjectId();
+    const drawn = async () => Object.fromEntries((await Category.find({ slug: { $in: ['snacks', 'veg'] } }).lean()).map((c) => [c.slug, Boolean(c.stand_in)]));
+
+    await shared.addOffer(shop, { product_id: (await byKey('onion-1-kg')).product_id, price: 30, stock: 4 });
+    const r = await seed.removeCatalog({ write: true, log, media: store() });
+    assert.deepEqual([r.kept, r.drawings, await drawn()], [1, 1, { snacks: false, veg: true }]);
+
+    await load(list([lays(), onion()]));
+    await seed.seedDrawings(drawings, { write: true, log, media: store() });
+    await shared.addOffer(shop, { product_id: (await byKey(lays().key)).product_id, mrp: 20, price: 20, stock: 4 });
+    assert.deepEqual([(await seed.removeCatalog({ write: true, log, media: store() })).drawings, await drawn()], [0, { snacks: true, veg: true }], 'the chips are drawn by their section');
+});
+
 test('every category of the list has a drawing, its own or its section’s', () => {
     const drawn = new Set(seed.readDrawings().map((d) => d.path.join(' ▸ ')));
     const without = [...new Set(seed.readList().cards.map((c) => c.path.join(' ▸ ')))].filter((p) => !drawn.has(p) && !drawn.has(p.split(' ▸ ').slice(0, 2).join(' ▸ ')));
