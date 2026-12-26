@@ -146,7 +146,7 @@ export const otpGenrate = async (req, res) => {
       created_at: new Date(),
     });
   } catch (error) {
-    return sendError(res, error.statusCode === 400 ? error.message : 'Could not create an OTP. Try again.', {}, error.statusCode || 503);
+    return sendError(res, error.expose ? error.message : 'Could not create an OTP. Try again.', {}, error.statusCode || 503);
   }
 };
 
