@@ -201,6 +201,16 @@ test('AI down: tried 3 times, then the rules decide', async () => {
     assert.equal(calls.length, 3);
 });
 
+test('another copy of the service is checking it: this one leaves it alone', async () => {
+    const { alone } = await import('@oykloom/events/fast');
+    const id = await makeProduct();
+    let done; const other = alone(`listing:${id}`, () => new Promise((r) => { done = r; }));
+    assert.equal(await review.reviewListing(id, { logger: quiet }), null);
+    assert.equal(await statusOf(id), 'in-review');
+    done(); await other;
+    assert.ok(await review.reviewListing(id, { logger: quiet }));
+});
+
 test('staff: a rejection stands until the seller changes the listing', async () => {
     const id = await makeProduct({ status: 'published' });
     await Product.updateOne({ product_id: id }, { status: 'varification_failed' });

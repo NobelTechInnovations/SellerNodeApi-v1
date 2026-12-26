@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { startTimer } from '@oykloom/events';
+import { alone } from '@oykloom/events/fast';
 import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 import SellerBankDetails from '../../models/users/sellerBankDetails.js';
@@ -241,20 +242,11 @@ async function runReview(sellerId, logger) {
     return doc;
 }
 
-const running = new Map();
-
-/** Checks one waiting seller now; null when the account isn't waiting. Two saves at once share one check. */
+/** Checks one waiting seller now; null when the account isn't waiting. Two saves at once are checked one after the other, so the seller hears once. */
 export async function reviewSeller(sellerId, { logger = console } = {}) {
     const key = String(sellerId || '');
     if (!mongoose.isValidObjectId(key)) return null;
-    while (running.has(key)) await running.get(key).catch(() => null);
-    const job = runReview(key, logger);
-    running.set(key, job);
-    try {
-        return await job;
-    } finally {
-        running.delete(key);
-    }
+    return (await alone(`seller:${key}`, () => runReview(key, logger), { ms: 60_000, wait: 10_000 })) ?? null; // no turn: the timer checks them within a minute
 }
 
 /** reviewSeller for a save handler: a problem in the check never fails the save. */

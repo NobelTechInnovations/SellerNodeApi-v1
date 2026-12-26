@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
+import { alone } from '@oykloom/events/fast';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -437,8 +438,6 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
     return { status: next, check, followUp };
 }
 
-const running = new Set();
-
 // The second half of a save's review (photo, AI), a few at a time: a partner app can send 50 products at once.
 const waiting = [];
 let working = 0;
@@ -460,17 +459,11 @@ function reviewLater(productId, logger) {
  * Checks one in-review product now. ai: 'background' answers right after the rules
  * and runs the AI check just after (a seller's save shouldn't wait for it);
  * 'inline' waits for the AI. Returns { status, check } or null when there was
- * nothing to do (not in review, or already being checked).
+ * nothing to do (not in review, or already being checked, here or in another copy).
  */
 export async function reviewListing(productId, { ai = 'inline', logger = console } = {}) {
-    if (!productId || running.has(productId)) return null;
-    running.add(productId);
-    let out;
-    try {
-        out = await runReview(productId, { ai, logger });
-    } finally {
-        running.delete(productId);
-    }
+    if (!productId) return null;
+    const out = (await alone(`listing:${productId}`, () => runReview(productId, { ai, logger }))) ?? null;
     if (out?.followUp) reviewLater(productId, logger);
     return out;
 }
