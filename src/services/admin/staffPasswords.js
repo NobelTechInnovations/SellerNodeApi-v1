@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import Admin from '../../models/admin/Admin.js';
+import { hashPassword } from '../../utils/password.js';
 import { sendEmail } from '../messaging/email.js';
 
 /*
@@ -39,7 +39,7 @@ export function adminPanelUrl() {
 export async function savePassword(filter, password) {
     return Admin.findOneAndUpdate(
         filter,
-        { $set: { password: await bcrypt.hash(password, 10), password_changed_at: new Date() }, $unset: { password_link: 1 } },
+        { $set: { password: await hashPassword(password), password_changed_at: new Date() }, $unset: { password_link: 1 } },
         { new: true },
     );
 }

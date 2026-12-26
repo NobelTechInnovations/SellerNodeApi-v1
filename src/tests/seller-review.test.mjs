@@ -113,7 +113,7 @@ test('sign-up: every step answers what is still missing; complete and clean is a
     assert.equal(one.data.review.state, 'details');
     assert.equal(one.data.review.next_step, 'business');
     const saved = await User.findById(id).select('+password').lean();
-    assert.match(saved.password, /^\$2[aby]\$/, 'the password is stored hashed');
+    assert.match(saved.password, /^\$argon2id\$/, 'the password is stored hashed');
     assert.equal(saved.status, 'pending');
 
     const two = await call(id, 'POST', '/user/business-data', steps.business);

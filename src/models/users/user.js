@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../utils/password.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -71,15 +71,9 @@ const userSchema = new mongoose.Schema(
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
 
-  const salt = await bcrypt.genSalt(10);
-  this.password = await bcrypt.hash(this.password, salt);
+  this.password = await hashPassword(this.password);
   next();
 });
-
-// Compare password method
-userSchema.methods.comparePassword = function (inputPassword) {
-  return bcrypt.compare(inputPassword, this.password);
-};
 
 userSchema.index({ 'google.sub': 1 }, { unique: true, sparse: true });
 export default mongoose.model('User', userSchema);

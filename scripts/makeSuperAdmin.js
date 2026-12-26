@@ -8,9 +8,9 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import { createInterface } from 'node:readline';
-import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import Admin from '../src/models/admin/Admin.js';
+import { hashPassword } from '../src/utils/password.js';
 import { adminPanelUrl, makePasswordLink, SAME_EMAIL } from '../src/services/admin/staffPasswords.js';
 
 // The accounts of the old seed script, whose passwords were in the code.
@@ -56,7 +56,7 @@ try {
         console.log(`This would:\n${plan}\n\nNothing was changed. Run it again with --write to do it.`);
     } else {
         // A new account starts with a password nobody knows: the link sets theirs.
-        const owner = found || new Admin({ email, name: 'Owner', password: await bcrypt.hash(crypto.randomBytes(32).toString('base64url'), 10) });
+        const owner = found || new Admin({ email, name: 'Owner', password: await hashPassword(crypto.randomBytes(32).toString('base64url')) });
         Object.assign(owner, { role: 'super_admin', active: true, ...(name ? { name } : {}) });
         await owner.save();
         await Admin.updateMany({ _id: { $in: old.map((o) => o._id) } }, { $set: { active: false } });

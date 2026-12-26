@@ -1,10 +1,10 @@
 // Staff accounts (owner only). Mounted at /v1/admin/staff.
-import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { ADMIN_ROLES } from '@oykloom/events';
 import Admin from '../../../models/admin/Admin.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
-import { passwordProblem, savePassword } from '../../../services/admin/staffPasswords.js';
+import { hashPassword } from '../../../utils/password.js';
+import { passwordProblem, SAME_EMAIL, savePassword } from '../../../services/admin/staffPasswords.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PUBLIC = 'name email role active last_login_at createdAt';
@@ -40,12 +40,12 @@ export const createStaff = async (req, res) => {
     if (problem) return sendError(res, problem, null, 400);
     if (!ADMIN_ROLES.includes(role)) return sendError(res, `Role must be one of ${ADMIN_ROLES.join(', ')}`, null, 400);
 
-    const taken = await Admin.findOne({ email }).collation({ locale: 'en', strength: 2 }).lean();
+    const taken = await Admin.findOne({ email }).collation(SAME_EMAIL).lean();
     if (taken) return sendError(res, 'A staff account with this email already exists', null, 409);
 
     try {
         const admin = await Admin.create({
-            name, email, role, password: await bcrypt.hash(password, 10), created_by: req.admin._id,
+            name, email, role, password: await hashPassword(password), created_by: req.admin._id,
         });
         return sendSuccess(res, 'Staff account created', { staff: view(admin) }, 201);
     } catch (err) {

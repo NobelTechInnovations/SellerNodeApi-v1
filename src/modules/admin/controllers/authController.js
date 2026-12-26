@@ -1,9 +1,10 @@
 import Admin from '../../../models/admin/Admin.js';
-import bcrypt from 'bcryptjs';
+import { addressOf } from '@oykloom/events/guard';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { generateToken } from '../../../utils/jwt.js';
+import { tryPassword } from '../../../utils/password.js';
 import { emailConfigured } from '../../../services/messaging/email.js';
-import { adminPanelUrl, emailPasswordLink, isOldSeedPassword, passwordProblem, usePasswordLink } from '../../../services/admin/staffPasswords.js';
+import { adminPanelUrl, emailPasswordLink, isOldSeedPassword, passwordProblem, SAME_EMAIL, usePasswordLink } from '../../../services/admin/staffPasswords.js';
 
 // POST /v1/admin/auth — staff login (email + password)
 export const login = async (req, res) => {
@@ -14,10 +15,15 @@ export const login = async (req, res) => {
         if (isOldSeedPassword(password)) return sendError(res, 'This password was in our old code, so it no longer works. Use “Forgot password?” to choose a new one.', null, 403);
 
         // case-insensitive email match
-        const admin = await Admin.findOne({ email }).collation({ locale: 'en', strength: 2 }).select('+password');
-        if (!admin || !(await bcrypt.compare(password, admin.password))) {
-            return sendError(res, 'Invalid email or password', null, 401);
-        }
+        const admin = await Admin.findOne({ email }).collation(SAME_EMAIL).select('+password');
+        const tried = await tryPassword(password, {
+            account: `staff ${email}`,
+            address: addressOf(req),
+            stored: admin?.password,
+            keep: (hash) => Admin.updateOne({ _id: admin._id, password: admin.password }, { $set: { password: hash } }),
+        });
+        if (tried === 'wait') return sendError(res, 'Too many wrong tries. Try again in 15 minutes, or use “Forgot password?”.', null, 429);
+        if (tried === 'wrong') return sendError(res, 'Invalid email or password', null, 401);
         if (admin.active === false) return sendError(res, 'This staff account is disabled', null, 403);
 
         await Admin.updateOne({ _id: admin._id }, { $set: { last_login_at: new Date() } });

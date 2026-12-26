@@ -4,7 +4,8 @@ import { createGoogleSignIn, googleBrokenPage } from '@oykloom/events/google';
 import SellerWarehouses from '../../../models/users/sellerWarehouse.js';
 import SellerBankDetails from '../../../models/users/sellerBankDetails.js';
 import jwt from 'jsonwebtoken';
-import bcrypt from 'bcryptjs';
+import { addressOf } from '@oykloom/events/guard';
+import { tryPassword } from '../../../utils/password.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
 import { coordsFromBody, upsertSellerZone } from '../../../services/serviceableZoneService.js';
@@ -103,18 +104,18 @@ export const register = async (req, res) => {
 // LOGIN
 export const login = async (req, res) => {
   try {
-    const email = String(req.body.email ?? '');
+    const email = String(req.body.email ?? '').trim().toLowerCase();
     const password = String(req.body.password ?? '');
 
     const user = await User.findOne({ email, deleted_at: null }).select('+password');
-    if (!user) {
-      return sendError(res,'Invalid credentials',{},401);
-    }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) {
-      return sendError(res,'Invalid credentials',{},401);
-    }
+    const tried = await tryPassword(password, {
+      account: `seller ${email}`,
+      address: addressOf(req),
+      stored: user?.password,
+      keep: (hash) => User.updateOne({ _id: user._id, password: user.password }, { $set: { password: hash } }),
+    });
+    if (tried === 'wait') return sendError(res, 'Too many wrong tries. Try again in 15 minutes, or sign in with a code.', {}, 429);
+    if (tried === 'wrong') return sendError(res,'Invalid credentials',{},401);
 
     const token = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '1d' });
     
