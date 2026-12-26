@@ -4,6 +4,7 @@ import OrderProduct from '../../../models/orders/orderProduct.js';
 import OrderVendor from '../../../models/orders/orderVendor.js';
 import User from '../../../models/users/user.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
+import { orderCounts } from '../../../services/admin/orderCounts.js';
 // Registers the OrderCustomer model used by populate('orderCustomer').
 import '../../../models/customers/customer.js';
 
@@ -39,11 +40,10 @@ export const listOrders = async (req, res) => {
     }
     if (q && String(q).trim()) filter.order_number = { $regex: escapeRegex(String(q).trim()), $options: 'i' };
 
-    const [orders, total, byType, byStatus] = await Promise.all([
+    const [orders, total, counts] = await Promise.all([
       Order.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).populate('orderCustomer').lean(),
       Order.countDocuments(filter),
-      Order.aggregate([{ $group: { _id: { $ifNull: ['$delivery_type', 'same_day'] }, n: { $sum: 1 } } }]),
-      Order.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
+      orderCounts(),
     ]);
 
     const sellerIds = [...new Set(orders.map((o) => o.seller_id).filter(Boolean).map(String))];
@@ -77,16 +77,15 @@ export const listOrders = async (req, res) => {
       };
     });
 
-    const typeCounts = Object.fromEntries(byType.map((t) => [t._id, t.n]));
     res.status(200).json({
       success: true,
       data: {
         orders: rows,
         pagination: { total, page, limit, totalPages: Math.max(Math.ceil(total / limit), 1) },
         summary: {
-          same_day: typeCounts.same_day || 0,
-          standard: typeCounts.standard || 0,
-          by_status: Object.fromEntries(byStatus.map((x) => [x._id, x.n])),
+          same_day: counts.byType.same_day || 0,
+          standard: counts.byType.standard || 0,
+          by_status: counts.byStatus,
         },
       },
     });

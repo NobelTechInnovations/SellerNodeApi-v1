@@ -2,6 +2,7 @@ import Category from '../../../models/products/category.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import Attribute from '../../../models/products/attribute.js';
 import CategoryAttribute from '../../../models/products/categoryAttribute.js';
+import { pageOf } from '../../../utils/page.js';
 
 // Create category
 export const createCategory = async (req, res) => {
@@ -113,7 +114,8 @@ export const getCategory = async (req, res) => {
 export const getSubCategories = async (req, res) => {
     try {
         const { parent_id } = req.params;
-        const { page = 1, limit = 10, status } = req.query;
+        const { status } = req.query;
+        const { page, limit, skip } = pageOf(req.query, { def: 10 });
         
         // First, get the parent category to verify it exists
         const parentCategory = await Category.findById(parent_id);
@@ -128,30 +130,23 @@ export const getSubCategories = async (req, res) => {
         // Get immediate subcategories
         const subCategories = await Category.find(query)
             .sort({ createdAt: -1 })
-            .skip((page - 1) * limit)
-            .limit(parseInt(limit));
+            .skip(skip)
+            .limit(limit);
 
         // Get total count for pagination
         const total = await Category.countDocuments(query);
 
-        // For each subcategory, get its subcategories recursively
-        const categoriesWithSubs = await Promise.all(
-            subCategories.map(async (category) => {
-                const subSubCategories = await Category.find({ parent: category._id });
-                return {
-                    ...category.toObject(),
-                    subcategories: subSubCategories
-                };
-            })
-        );
+        // What is below each of them, with one question for all
+        const below = Map.groupBy(await Category.find({ parent: { $in: subCategories.map((c) => c._id) } }), (c) => String(c.parent));
+        const categoriesWithSubs = subCategories.map((category) => ({ ...category.toObject(), subcategories: below.get(String(category._id)) || [] }));
 
         return sendSuccess(res, 'Subcategories retrieved successfully', {
             parent: parentCategory,
             categories: categoriesWithSubs,
             pagination: {
                 total,
-                page: parseInt(page),
-                limit: parseInt(limit),
+                page,
+                limit,
                 pages: Math.ceil(total / limit)
             }
         });

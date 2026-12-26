@@ -57,9 +57,10 @@ export const getServiceableZone = async (req, res) => {
     const sellerCategories = await SellerCategory.find({ seller_id: { $in: sellerIds } });
     const categoryIds = [...new Set(sellerCategories.map(sc => sc.category_id.toString()))];
     const categories = await Category.find({ _id: { $in: categoryIds } });
+    const parents = new Map((await Category.find({ _id: { $in: categories.map((c) => c.parent).filter(Boolean) } }, { name: 1 })).map((p) => [String(p._id), p]));
     const categoryMap = {};
     for (let cat of categories) {
-      const parent = cat.parent ? await Category.findById(cat.parent) : null;
+      const parent = parents.get(String(cat.parent)) || null;
       categoryMap[cat._id] = {
         categoryName: cat.name,
         parentCategoryName: parent ? parent.name : null,
@@ -91,9 +92,10 @@ export const getServiceableZone = async (req, res) => {
 export const sendAllCategoryToMobileApp = async (req, res) => {
   try {
     const categories = await Category.find();
+    const byId = new Map(categories.map((c) => [String(c._id), c]));
     const categoryMap = {};
     for (let cat of categories) {
-      const parent = cat.parent ? await Category.findById(cat.parent) : null;
+      const parent = byId.get(String(cat.parent)) || null;
       categoryMap[cat._id] = {
         categoryName: cat.name,
         categoryId: cat._id,

@@ -9,6 +9,7 @@ import Product from '../../../models/products/product.js';
 import ServiceableZone from '../../../models/admin/ServiceableZone.js';
 import { recordStaffDecision } from '../../../services/catalog/listingReview.js';
 import SellerReview from '../../../models/users/sellerReview.js';
+import { pageOf } from '../../../utils/page.js';
 import { WAITING_STATUSES, decideSeller, reviewAndView, reviewFor, reviewsFor, taxIdsOf } from '../../../services/sellers/sellerReview.js';
 import {
   coordsFromBody,
@@ -34,7 +35,8 @@ const staffReview = (r) => (r ? {
  */
 export const getAllSellers = async (req, res) => {
   try {
-    const { status, sortBy = 'createdAt', sortOrder = 'desc', page = 1, limit = 50 } = req.query;
+    const { status, sortBy = 'createdAt', sortOrder = 'desc' } = req.query;
+    const { page, limit, skip } = pageOf(req.query, { def: 50, max: 500 }); // the shop map asks for 500
     
     // Build query based on filters
     const query = { deleted_at: null };
@@ -51,9 +53,6 @@ export const getAllSellers = async (req, res) => {
       query.status = String(status);
     }
     
-    // Calculate pagination
-    const skip = (parseInt(page) - 1) * parseInt(limit);
-    
     // Get total count for pagination
     const totalCount = await User.countDocuments(query);
     
@@ -61,7 +60,7 @@ export const getAllSellers = async (req, res) => {
     const sellers = await User.find(query)
       .sort({ [sortBy]: sortOrder === 'asc' ? 1 : -1 })
       .skip(skip)
-      .limit(parseInt(limit))
+      .limit(limit)
       .select('name email phone status profile_complete createdAt updatedAt');
 
     // Get business details for all sellers
@@ -100,9 +99,9 @@ export const getAllSellers = async (req, res) => {
     // Prepare pagination info
     const pagination = {
       total: totalCount,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      totalPages: Math.ceil(totalCount / parseInt(limit))
+      page,
+      limit,
+      totalPages: Math.ceil(totalCount / limit)
     };
     
     // Waiting sellers by what they wait for, for the tabs.
@@ -243,8 +242,8 @@ export const updateProductStatus = async (req, res) => {
 
 
 /**
- * Get seller products
- * @route GET /api/admin/sellers/:id/products
+ * Get seller products, the newest first, 25 a page
+ * @route GET /api/admin/sellers/:id/products?page=&limit=
  * @access Admin
  */
 export const getSellerProducts = async (req, res) => {
@@ -255,10 +254,13 @@ export const getSellerProducts = async (req, res) => {
       return sendError(res, 'Invalid seller ID', {}, 400);
     }
 
-    const products = await ProductSellerSku.find({
-      seller_id: id,
-      deleted_at: null
-    })
+    const { page, limit, skip } = pageOf(req.query);
+    const theirs = { seller_id: id, deleted_at: null };
+    const total = await ProductSellerSku.countDocuments(theirs);
+    const products = await ProductSellerSku.find(theirs)
+    .sort({ createdAt: -1, _id: -1 })
+    .skip(skip)
+    .limit(limit)
     .populate({
       path: 'product',
       match: { deleted_at: null },
@@ -269,7 +271,7 @@ export const getSellerProducts = async (req, res) => {
       ]
     });
 
-    return sendSuccess(res, 'Seller products retrieved successfully', { products });
+    return sendSuccess(res, 'Seller products retrieved successfully', { products, pagination: { total, page, limit, totalPages: Math.ceil(total / limit) } });
   } catch (error) {
     console.error('Error fetching seller products:', error);
     return sendError(res, error.message, {}, 500);

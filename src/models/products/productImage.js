@@ -70,4 +70,6 @@ const productImageSchema = new mongoose.Schema({
     }
 });
 
+productImageSchema.index({ product_id: 1 });
+
 export default mongoose.model('ProductImage', productImageSchema);

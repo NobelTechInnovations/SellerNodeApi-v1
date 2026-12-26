@@ -105,6 +105,13 @@ const OrderSchema = new Schema({
 }, { timestamps: true });
 
 // The return scheduler's two questions (services/orders/returns.js runReturns).
+// The lists of the panels: a seller's, a buyer's and Admin's orders, newest first; and the orders of a dashboard's lines.
+OrderSchema.index({ seller_id: 1, status: 1, createdAt: -1 });
+OrderSchema.index({ seller_id: 1, createdAt: -1 });
+OrderSchema.index({ customer_id: 1, createdAt: -1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
+OrderSchema.index({ createdAt: -1 });
+OrderSchema.index({ orderProduct: 1 });
 OrderSchema.index({ 'return_request.requested_at': 1 }, { sparse: true });
 OrderSchema.index({ 'return_request.pickup.next_try_at': 1 }, { sparse: true });
 

@@ -2,6 +2,7 @@ import AttributeOption from '../../../models/products/attributeOption.js';
 import Attribute from '../../../models/products/attribute.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import mongoose from 'mongoose';
+import { pageOf } from '../../../utils/page.js';
 
 // Create attribute option
 export const createAttributeOption = async (req, res) => {
@@ -44,7 +45,8 @@ export const createAttributeOption = async (req, res) => {
 // Get all attribute options
 export const getAttributeOptions = async (req, res) => {
     try {
-        const { page = 1, limit = 10, attributeId } = req.query;
+        const { attributeId } = req.query;
+        const { page, limit, skip } = pageOf(req.query, { def: 10, max: 1000 });
         const query = {};
 
         if (attributeId) {
@@ -54,8 +56,8 @@ export const getAttributeOptions = async (req, res) => {
         const attributeOptions = await AttributeOption.find(query)
             .populate('attributeId', 'name')
             .sort({ createdAt: -1 })
-            .skip((page - 1) * limit)
-            .limit(parseInt(limit));
+            .skip(skip)
+            .limit(limit);
 
         const total = await AttributeOption.countDocuments(query);
 
@@ -63,8 +65,8 @@ export const getAttributeOptions = async (req, res) => {
             attributeOptions,
             pagination: {
                 total,
-                page: parseInt(page),
-                limit: parseInt(limit),
+                page,
+                limit,
                 pages: Math.ceil(total / limit)
             }
         });

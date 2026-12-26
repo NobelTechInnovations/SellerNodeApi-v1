@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { photo } from '@oykloom/events/photos';
 import Product from '../../../models/products/product.js';
 import ProductSellerSku from '../../../models/products/productSellerSku.js';
 import ProductDescription from '../../../models/products/productDescription.js';
@@ -102,6 +103,7 @@ export const listProducts = async (req, res) => {
         deleted: !p || !!p.deleted_at,
         title: titleOf.get(s.product_id) || null,
         image: imageOf.get(s.product_id) || null,
+        thumb: photo(imageOf.get(s.product_id) || null, 160),
         brand: p?.brand || null,
         category: p?.category_id?.name || null,
         seller: seller(s.seller_id),
