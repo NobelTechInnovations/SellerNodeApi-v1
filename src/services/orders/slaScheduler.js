@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { createLease, sleep, DELIVERY_TYPES } from '@oykloom/events';
+import { DELIVERY_TYPES, startTimer } from '@oykloom/events';
 import Order from '../../models/orders/order.js';
 import { changeOrderStatus } from '../../events/orderEvents.js';
 import { NOT_ACCEPTED, PRE_DISPATCH } from './orderRules.js';
@@ -48,29 +48,14 @@ export async function rejectUnacceptedShared({ now = new Date(), limit = 200 } =
 /** Checks every SLA_CHECK_MS (default a minute); one instance at a time. SLA_SCHEDULE=off turns it off. */
 export function startSlaScheduler({ logger = console } = {}) {
     if (String(process.env.SLA_SCHEDULE || 'on').toLowerCase() === 'off') return { stop() {} };
-    const every = Number(process.env.SLA_CHECK_MS || 60 * 1000);
-    let stopped = false;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:sla-run', { ttlMs: 5 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(every);
-            if (stopped || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                const n = await cancelOverdueOrders();
-                if (n) logger.log(`[sla] cancelled ${n} same-day order(s) not shipped in time`);
-                const m = await rejectUnacceptedShared();
-                if (m) logger.log(`[sla] ${m} shared order(s) not accepted in time, moving to the next shop`);
-                const r = await runReturns();
-                if (r.approved || r.asked) logger.log(`[returns] ${r.approved} approved without an answer, ${r.asked} driver(s) asked`);
-                const s = await runShopNotices();
-                if (s) logger.log(`[notices] ${s} reminder(s) to shops`);
-            } catch (err) {
-                logger.warn(`[sla] check failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
-        }
-    })();
-    return { stop() { stopped = true; } };
+    return startTimer(mongoose.connection, 'seller-service:sla-run', async () => {
+        const n = await cancelOverdueOrders();
+        if (n) logger.log(`[sla] cancelled ${n} same-day order(s) not shipped in time`);
+        const m = await rejectUnacceptedShared();
+        if (m) logger.log(`[sla] ${m} shared order(s) not accepted in time, moving to the next shop`);
+        const r = await runReturns();
+        if (r.approved || r.asked) logger.log(`[returns] ${r.approved} approved without an answer, ${r.asked} driver(s) asked`);
+        const s = await runShopNotices();
+        if (s) logger.log(`[notices] ${s} reminder(s) to shops`);
+    }, { everyMs: Number(process.env.SLA_CHECK_MS || 60 * 1000), logger });
 }

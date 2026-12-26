@@ -3,7 +3,7 @@ import { TOPICS, EVENTS } from '@oykloom/events';
 import { bus } from './bus.js';
 import { startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
-import { recordImpressions, recordClick, startAdsQualityJob } from '../services/ads/adsService.js';
+import { recordImpressions, recordClick } from '../services/ads/adsService.js';
 import { applyReturnPickup, applyReturnCancelled } from '../services/orders/returns.js';
 import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
@@ -16,7 +16,6 @@ let catalogPublisher = null;
 /** Starts everything event-related. Never throws: if Kafka is down the HTTP API still works. */
 export function startEvents() {
     bus.start();
-    startAdsQualityJob(); // ad quality for the sponsored-listing auction (DB only)
 
     if (String(process.env.CATALOG_CDC_ENABLED ?? 'true').toLowerCase() !== 'false') {
         catalogPublisher = startCatalogPublisher();

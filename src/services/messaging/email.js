@@ -1,4 +1,4 @@
-import { integration, sendZohoEmail, zohoEmailConfigured } from '@oykloom/events';
+import { createBreaker, integration, sendZohoEmail, zohoEmailConfigured } from '@oykloom/events';
 
 /**
  * Email: Zoho first, as Oyklane sends it (Settings ▸ Keys ▸ Email via Zoho),
@@ -17,6 +17,8 @@ const cfg = () => {
         fromName: s.from_name || process.env.SMTP_FROM_NAME || 'Oykloom',
     };
 };
+
+const smtp = createBreaker({ name: 'Email (SMTP)', limitMs: 45_000 }); // longer than its own limits below
 
 const smtpConfigured = () => { const c = cfg(); return Boolean(c.host && c.user && c.password && c.fromEmail); };
 export const emailConfigured = () => zohoEmailConfigured() || smtpConfigured();
@@ -46,13 +48,13 @@ export async function sendEmail({ to, subject, text, html } = {}, override = nul
             greetingTimeout: 10000,
             socketTimeout: 15000,
         });
-        const info = await transport.sendMail({
+        const info = await smtp.run(() => transport.sendMail({
             from: { name: c.fromName, address: c.fromEmail },
             to: String(to),
             subject: String(subject || '').slice(0, 200),
             text: String(text || ''),
             html: html || undefined,
-        });
+        }));
         return { sent: true, id: info?.messageId || null };
     } catch (err) {
         console.warn('[email] not sent:', err?.code || err?.name || 'error');

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { createLease, sleep, restrictedGoods, restrictedText } from '@oykloom/events';
+import { restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
+import { alone } from '@oykloom/events/fast';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -454,8 +455,6 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
     return { status: next, check, followUp };
 }
 
-const running = new Set();
-
 // The second half of a save's review (photo, AI), a few at a time: a partner app can send 50 products at once.
 const waiting = [];
 let working = 0;
@@ -477,17 +476,11 @@ function reviewLater(productId, logger) {
  * Checks one in-review product now. ai: 'background' answers right after the rules
  * and runs the AI check just after (a seller's save shouldn't wait for it);
  * 'inline' waits for the AI. Returns { status, check } or null when there was
- * nothing to do (not in review, or already being checked).
+ * nothing to do (not in review, or already being checked, here or in another copy).
  */
 export async function reviewListing(productId, { ai = 'inline', logger = console } = {}) {
-    if (!productId || running.has(productId)) return null;
-    running.add(productId);
-    let out;
-    try {
-        out = await runReview(productId, { ai, logger });
-    } finally {
-        running.delete(productId);
-    }
+    if (!productId) return null;
+    const out = (await alone(`listing:${productId}`, () => runReview(productId, { ai, logger }))) ?? null;
     if (out?.followUp) reviewLater(productId, logger);
     return out;
 }
@@ -627,34 +620,19 @@ async function refreshWarnings(productId, photo) {
 /** Runs reviewDue every LISTING_REVIEW_MS (default 20 s); one instance at a time. LISTING_REVIEW=off stops it. */
 export function startListingReview({ logger = console } = {}) {
     if (String(process.env.LISTING_REVIEW || 'on').toLowerCase() === 'off') return { stop() {} };
-    const every = Number(process.env.LISTING_REVIEW_MS || 20 * 1000);
-    let stopped = false;
     let marked = false;
     let photosAt = 0;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:listing-review', { ttlMs: 10 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(every);
-            if (stopped || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); await noteBrandsOnSale({ logger }); }
-                const n = await reviewDue({ logger });
-                if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
-                // Main photos of products listed before the photo check, a few at a time.
-                if (Date.now() >= photosAt) {
-                    const photos = await checkPhotosDue({ logger, onChecked: refreshWarnings });
-                    photosAt = Date.now() + (photos ? 0 : 5 * 60 * 1000);
-                    if (photos) logger.log(`[listing-review] looked at ${photos} main photo(s)`);
-                }
-            } catch (err) {
-                logger.warn(`[listing-review] run failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
+    return startTimer(mongoose.connection, 'seller-service:listing-review', async () => {
+        if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); await noteBrandsOnSale({ logger }); }
+        const n = await reviewDue({ logger });
+        if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
+        // Main photos of products listed before the photo check, a few at a time.
+        if (Date.now() >= photosAt) {
+            const photos = await checkPhotosDue({ logger, onChecked: refreshWarnings });
+            photosAt = Date.now() + (photos ? 0 : 5 * 60 * 1000);
+            if (photos) logger.log(`[listing-review] looked at ${photos} main photo(s)`);
         }
-    })();
-    return { stop() { stopped = true; } };
+    }, { everyMs: Number(process.env.LISTING_REVIEW_MS || 20 * 1000), logger });
 }
 
 /** Records a staff decision so the automatic review respects it. */

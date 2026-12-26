@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import crypto from 'crypto';
 import slugify from 'slugify';
+import { createCache } from '@oykloom/events/fast';
 import Product from '../../models/products/product.js';
 import Images from '../../models/products/productImage.js';
 import Titles from '../../models/products/productDescription.js';
@@ -55,7 +56,7 @@ const HTML_MAX = 60000;
 
 // ───────────────────────────── categories
 
-let treeCache = null;
+const kept = createCache({ prefix: 'seller' }); // the same for all copies, so its version number doesn't jump back and forth
 
 /** Attributes for a category: every one mapped anywhere on its path, with options. */
 function attributesOf(cat, byId, mappings, attrs, options) {
@@ -78,8 +79,8 @@ function attributesOf(cat, byId, mappings, attrs, options) {
 }
 
 /** GET /v1/partner/categories — the whole active tree; attributes on leaves. Cached 10 minutes. */
-export async function categoryTree({ fresh = false } = {}) {
-    if (!fresh && treeCache && treeCache.at > Date.now() - 10 * 60 * 1000) return treeCache.value;
+export const categoryTree = () => kept.wrap('partner-tree', { ttlSec: 600 }, loadTree);
+async function loadTree() {
     const [cats, mappings, attrList, options] = await Promise.all([
         Category.find({ status: 'active' }).lean(),
         CategoryAttribute.find({}).lean(),
@@ -105,11 +106,9 @@ export async function categoryTree({ fresh = false } = {}) {
     });
     const version = sha([cats.length, attrList.length, options.length, mappings.length,
         Math.max(0, ...cats.map((c) => +new Date(c.updatedAt || c.createdAt || 0)))]).slice(0, 12);
-    treeCache = { at: Date.now(), value: { version, categories } };
-    return treeCache.value;
+    return { version, categories };
 }
 
-export const _resetCategoryCache = () => { treeCache = null; };
 
 // ───────────────────────────── validation
 

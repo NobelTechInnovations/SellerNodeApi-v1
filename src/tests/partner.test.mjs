@@ -27,7 +27,6 @@ process.env.LISTING_REVIEW_MINUTES = '0';
 const { default: partnerModule } = await import('../modules/partner/index.js');
 const { default: partnerRoutes } = await import('../modules/seller/routes/partnerRoutes.js');
 const { tick } = await import('../modules/partner/webhooks.js');
-const { _resetCategoryCache } = await import('../modules/partner/products.js');
 const { default: User } = await import('../models/users/user.js');
 const { default: SellerBusinessDetails } = await import('../models/users/sellerBusinessDetails.js');
 const { default: Category } = await import('../models/products/category.js');
@@ -155,7 +154,6 @@ test('connect: consent page, PKCE code, token exchange', async () => {
 });
 
 test('categories: leaves carry inherited attributes with options', async () => {
-    _resetCategoryCache();
     const r = await call('GET', '/v1/partner/categories');
     assert.equal(r.status, 200);
     const leaf = r.body.categories.find((c) => c.name === 'T-Shirts');

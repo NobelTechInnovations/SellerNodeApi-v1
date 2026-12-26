@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { createLease, gstOn } from '@oykloom/events';
+import { gstOn, startTimer } from '@oykloom/events';
 import { sellerGstPlace } from '../orders/orderRules.js';
 import AdCampaign from '../../models/ads/adCampaign.js';
 import AdDailyStat from '../../models/ads/adDailyStat.js';
@@ -215,23 +215,10 @@ export async function refreshQualityScores() {
     return { campaigns: campaigns.length, updated: ops.length, avg_ctr: avgCtr };
 }
 
-let qualityTimer = null;
 /** Refreshes ad quality every ADS_QUALITY_INTERVAL_MS (30 min) on one instance. */
-export function startAdsQualityJob() {
-    if (qualityTimer) return;
-    const intervalMs = Number(process.env.ADS_QUALITY_INTERVAL_MS) || 30 * 60 * 1000;
-    const lease = createLease(mongoose.connection, 'seller-service:ads-quality', { ttlMs: intervalMs * 2 });
-    const tick = async () => {
-        try {
-            if (mongoose.connection.readyState === 1 && await lease.acquire()) await refreshQualityScores();
-        } catch (err) {
-            console.warn(`[ads] quality refresh failed: ${err?.message || err}`);
-        }
-    };
-    qualityTimer = setInterval(tick, intervalMs);
-    qualityTimer.unref?.();
-    setTimeout(tick, 20000).unref?.();
-}
+export const startAdsQualityJob = () => startTimer(mongoose.connection, 'seller-service:ads-quality', refreshQualityScores, {
+    firstMs: 20_000, everyMs: Number(process.env.ADS_QUALITY_INTERVAL_MS) || 30 * 60 * 1000,
+});
 
 // ───────────────────────────── reporting
 

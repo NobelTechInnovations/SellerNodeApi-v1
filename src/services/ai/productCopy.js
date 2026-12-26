@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { createAttempts } from '@oykloom/events/fast';
 import Category from '../../models/products/category.js';
 import CategoryAttribute from '../../models/products/categoryAttribute.js';
 import AttributeOption from '../../models/products/attributeOption.js';
@@ -15,14 +16,10 @@ import { media } from '../../utils/s3Service.js';
  */
 
 const LIMIT_PER_HOUR = 120; // a "Fill with AI" is two requests: the category, then the words
-const uses = new Map(); // seller id → timestamps of the last hour's requests (this instance)
+const uses = createAttempts({ prefix: 'ai-help', windowSec: 3600 }); // counted for all copies together
 
-function throttle(sellerId) {
-    const now = Date.now();
-    const recent = (uses.get(sellerId) || []).filter((t) => now - t < 60 * 60 * 1000);
-    if (recent.length >= LIMIT_PER_HOUR) throw new AiError(429, 'That’s a lot of AI help for one hour. Try again a little later.', 'too_many');
-    recent.push(now);
-    uses.set(sellerId, recent);
+async function throttle(sellerId) {
+    if (await uses.add(sellerId) > LIMIT_PER_HOUR) throw new AiError(429, 'That’s a lot of AI help for one hour. Try again a little later.', 'too_many');
 }
 
 const plain = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -156,7 +153,7 @@ export async function suggestCategory(sellerId, input = {}, { logger = console }
     const description = plain(input.description).slice(0, 1500);
     const urls = photoUrls(input.images);
     if (!title && !description && !urls.length) throw new AiError(400, 'Add a photo or type the product name first.', 'too_little');
-    throttle(String(sellerId));
+    await throttle(sellerId);
 
     const all = await leafCategories();
     if (!all.length) throw new AiError(409, 'There are no categories to choose from yet.', 'no_categories');
@@ -283,7 +280,7 @@ export async function writeProductCopy(sellerId, input = {}, { logger = console 
     const description = plain(input.description).slice(0, 4000);
     const urls = photoUrls(input.images);
     if (!title && !description && !urls.length) throw new AiError(400, 'Add a photo or type the product name first.', 'too_little');
-    throttle(String(sellerId));
+    await throttle(sellerId);
     const photos = await productPhotos(setup, urls, logger);
     if (!title && !description && !photos.length) throw new AiError(400, 'Type the product name or a few words about it first.', 'too_little');
 

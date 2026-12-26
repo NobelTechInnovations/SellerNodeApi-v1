@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { createLease, sleep } from '@oykloom/events';
+import { startTimer } from '@oykloom/events';
+import { alone } from '@oykloom/events/fast';
 import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 import SellerBankDetails from '../../models/users/sellerBankDetails.js';
@@ -241,20 +242,11 @@ async function runReview(sellerId, logger) {
     return doc;
 }
 
-const running = new Map();
-
-/** Checks one waiting seller now; null when the account isn't waiting. Two saves at once share one check. */
+/** Checks one waiting seller now; null when the account isn't waiting. Two saves at once are checked one after the other, so the seller hears once. */
 export async function reviewSeller(sellerId, { logger = console } = {}) {
     const key = String(sellerId || '');
     if (!mongoose.isValidObjectId(key)) return null;
-    while (running.has(key)) await running.get(key).catch(() => null);
-    const job = runReview(key, logger);
-    running.set(key, job);
-    try {
-        return await job;
-    } finally {
-        running.delete(key);
-    }
+    return (await alone(`seller:${key}`, () => runReview(key, logger), { ms: 60_000, wait: 10_000 })) ?? null; // no turn: the timer checks them within a minute
 }
 
 /** reviewSeller for a save handler: a problem in the check never fails the save. */
@@ -324,25 +316,10 @@ export async function reviewSellersDue({ limit = 50, logger = console, now = Dat
 /** Every minute, one instance at a time: catches sellers who signed up before this, or while the service was down. SELLER_REVIEW=off stops it. */
 export function startSellerReview({ logger = console } = {}) {
     if (String(process.env.SELLER_REVIEW || 'on').toLowerCase() === 'off') return { stop() {} };
-    const every = Number(process.env.SELLER_REVIEW_MS || 60 * 1000);
-    let stopped = false;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:seller-review', { ttlMs: 5 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(every);
-            if (stopped || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                const n = await reviewSellersDue({ logger });
-                if (n) logger.log(`[seller-review] checked ${n} seller(s)`);
-            } catch (err) {
-                logger.warn(`[seller-review] run failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
-        }
-    })();
-    return { stop() { stopped = true; } };
+    return startTimer(mongoose.connection, 'seller-service:seller-review', async () => {
+        const n = await reviewSellersDue({ logger });
+        if (n) logger.log(`[seller-review] checked ${n} seller(s)`);
+    }, { everyMs: Number(process.env.SELLER_REVIEW_MS || 60 * 1000), logger });
 }
 
 /**

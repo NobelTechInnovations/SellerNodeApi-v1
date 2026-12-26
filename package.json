@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
+    "test": "node --test --test-force-exit --test-timeout=60000 'src/tests/*.test.mjs'",
     "catalog:republish": "node scripts/catalogRepublish.js",
     "sellers:remove-test": "node scripts/removeTestSellers.js",
     "zones:backfill": "node scripts/zonesBackfill.js",

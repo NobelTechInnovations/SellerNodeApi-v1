@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { startTimer } from '@oykloom/events';
 import Order from '../../models/orders/order.js';
 import Product from '../../models/products/product.js';
 import PartnerLink from '../../models/partner/partnerLink.js';
@@ -22,7 +24,6 @@ import { open, sign } from './tokens.js';
 const BACKOFF_S = [60, 300, 1800, 7200, 43200];
 const TICK_MS = 15000;
 const LEASE_MS = 60000;
-let timer = null;
 
 export async function deliver(link, type, data, fetchImpl = fetch) {
     const body = JSON.stringify({
@@ -33,6 +34,7 @@ export async function deliver(link, type, data, fetchImpl = fetch) {
         ...data,
     });
     const id = JSON.parse(body).id;
+    // no breaker: a partner that fails once rests a minute, then longer (BACKOFF_S), and every copy knows it from the database
     const res = await fetchImpl(link.webhook_url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-oykloom-event-id': id, 'x-oykloom-signature': sign(open(link.webhook_secret), body) },
@@ -135,17 +137,6 @@ export async function tick(fetchImpl = fetch) {
 }
 
 export function startPartnerWebhooks() {
-    if (process.env.PARTNER_WEBHOOKS === 'off' || timer) return;
-    let running = false;
-    timer = setInterval(async () => {
-        if (running) return;
-        running = true;
-        try { await tick(); } catch (err) { console.warn('[partner-webhooks]', err.message); } finally { running = false; }
-    }, TICK_MS);
-    timer.unref?.();
-}
-
-export function stopPartnerWebhooks() {
-    if (timer) clearInterval(timer);
-    timer = null;
+    if (process.env.PARTNER_WEBHOOKS === 'off') return { stop() {} };
+    return startTimer(mongoose.connection, 'seller-service:partner-webhooks', () => tick(), { everyMs: TICK_MS });
 }
