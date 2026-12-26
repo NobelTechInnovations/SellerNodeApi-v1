@@ -21,6 +21,8 @@ import { bus, toEJSON } from './bus.js';
  * seller-service instances behind the load balancer is safe.
  */
 const OFFSET_ID = 'catalog-cdc';
+const TOGETHER = 200;  // so many changes go into one write
+const GATHER_MS = 250; // and gathering ends after this; a quiet stream says so after a second at most
 const RESUME_LOST_CODES = new Set([260, 280, 286]); // InvalidResumeToken, ChangeStreamFatalError, ChangeStreamHistoryLost
 
 function toPublic(collection, doc) {
@@ -29,27 +31,27 @@ function toPublic(collection, doc) {
     return Object.fromEntries(Object.entries(doc).filter(([k]) => allowed.includes(k)));
 }
 
-export async function publishUpsert(collection, doc) {
-    await bus.publish(EVENTS.CATALOG_UPSERT, `${collection}:${doc._id}`, {
-        collection,
-        id: toEJSON(doc._id),
-        doc: toEJSON(toPublic(collection, doc)),
-    });
-}
-
-async function publishDelete(collection, id) {
-    await bus.publish(EVENTS.CATALOG_DELETE, `${collection}:${id}`, { collection, id: toEJSON(id) });
+/** changes: [{ collection, id, doc }], oldest first, doc null: deleted. What is written together has no order, so only the last change of a document leaves. */
+async function publishChanges(changes) {
+    const last = new Map(changes.map((change) => [`${change.collection}:${change.id}`, change]));
+    await bus.publishMany([...last].map(([key, { collection, id, doc }]) => ({
+        type: doc ? EVENTS.CATALOG_UPSERT : EVENTS.CATALOG_DELETE,
+        key,
+        data: { collection, id: toEJSON(id), ...(doc && { doc: toEJSON(toPublic(collection, doc)) }) },
+    })));
 }
 
 /** Publishes every catalog document. Returns the number published. */
 export async function publishSnapshot(db, { onProgress } = {}) {
     let count = 0;
     for (const collection of CATALOG_COLLECTIONS) {
+        let changes = [];
+        const send = async () => { await publishChanges(changes); count += changes.length; changes = []; };
         for await (const doc of db.collection(collection).find({})) {
-            await publishUpsert(collection, doc);
-            count += 1;
-            if (onProgress && count % 500 === 0) onProgress(count);
+            changes.push({ collection, id: doc._id, doc });
+            if (changes.length === TOGETHER) { await send(); onProgress?.(count); }
         }
+        await send();
     }
     return count;
 }
@@ -114,15 +116,19 @@ export function startCatalogPublisher({ logger = console } = {}) {
         renewTimer.unref?.();
 
         try {
-            for await (const change of stream) {
-                const collection = change.ns.coll;
-                if (change.operationType === 'delete') {
-                    await publishDelete(collection, change.documentKey._id);
-                } else if (change.fullDocument) {
-                    await publishUpsert(collection, change.fullDocument);
+            for await (const first of stream) {
+                const changes = [first];
+                const until = Date.now() + GATHER_MS;
+                while (changes.length < TOGETHER && Date.now() < until) {
+                    const next = await stream.tryNext(); // null when nothing came for a second
+                    if (!next) break;
+                    changes.push(next);
                 }
-                await offsets.updateOne({ _id: OFFSET_ID }, { $set: { token: change._id, updated_at: new Date() } });
-                state.published += 1;
+                await publishChanges(changes
+                    .map((c) => ({ collection: c.ns.coll, id: c.documentKey._id, doc: c.fullDocument, gone: c.operationType === 'delete' }))
+                    .filter((c) => c.doc || c.gone)); // changed and already deleted: the deletion follows
+                await offsets.updateOne({ _id: OFFSET_ID }, { $set: { token: changes.at(-1)._id, updated_at: new Date() } });
+                state.published += changes.length;
                 state.lastChangeAt = new Date().toISOString();
             }
         } finally {
