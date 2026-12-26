@@ -34,6 +34,7 @@ export async function deliver(link, type, data, fetchImpl = fetch) {
         ...data,
     });
     const id = JSON.parse(body).id;
+    // no breaker: a partner that fails once rests a minute, then longer (BACKOFF_S), and every copy knows it from the database
     const res = await fetchImpl(link.webhook_url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-oykloom-event-id': id, 'x-oykloom-signature': sign(open(link.webhook_secret), body) },

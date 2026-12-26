@@ -485,6 +485,7 @@ async function testGoogleSignIn({ client_id: clientId, client_secret: secret }) 
     const body = new URLSearchParams({ grant_type: 'authorization_code', code: 'oykloom-key-check', client_id: clientId, client_secret: secret, redirect_uri: uris[0] });
     let answer = {};
     try {
+        // no breaker: staff press Test and wait for this very answer
         const r = await fetch(process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(8000) });
         answer = await r.json().catch(() => ({}));
     } catch {

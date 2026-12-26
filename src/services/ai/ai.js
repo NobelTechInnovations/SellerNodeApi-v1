@@ -1,3 +1,4 @@
+import { createBreaker } from '@oykloom/events';
 import AiSetting from '../../models/settings/aiSetting.js';
 import { seal, open } from '../../modules/partner/tokens.js';
 
@@ -148,6 +149,9 @@ const claudeContent = (prompt, images = []) => (images.length
 // system: a string, or text blocks (a stable block can carry cache_control).
 const systemText = (system) => (Array.isArray(system) ? system.map((b) => b.text).join('\n\n') : system);
 
+const claude = createBreaker({ name: 'Claude', limitMs: 60_000 });
+const nvidia = createBreaker({ name: 'NVIDIA', limitMs: 60_000 });
+
 async function askClaude(ai, { system, prompt, images, schema, effort, maxTokens, timeoutMs }) {
     const fallback = SERVER_FALLBACK.has(ai.model);
     const headers = { 'content-type': 'application/json', 'x-api-key': ai.key, 'anthropic-version': '2026-10-21' };
@@ -161,7 +165,7 @@ async function askClaude(ai, { system, prompt, images, schema, effort, maxTokens
         output_config: { effort, format: { type: 'json_schema', schema } },
     };
     if (fallback) body.fallbacks = 'default';
-    const res = await fetch(PROVIDERS.anthropic.url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    const res = await claude.run((signal) => fetch(PROVIDERS.anthropic.url, { method: 'POST', headers, body: JSON.stringify(body), signal }), timeoutMs);
     if (!res.ok) throw await failure(res);
     const msg = await res.json();
     if (msg.stop_reason === 'refusal') throw new AiError(422, 'The AI declined this request.', 'declined');
@@ -184,12 +188,12 @@ async function askNvidia(ai, { system, prompt, schema, maxTokens, timeoutMs }) {
         // Answer straight away — no long reasoning trace first.
         chat_template_kwargs: { enable_thinking: false },
     };
-    const send = (b) => fetch(PROVIDERS.nvidia.url, {
+    const send = (b) => nvidia.run((signal) => fetch(PROVIDERS.nvidia.url, {
         method: 'POST',
         headers: { authorization: `Bearer ${ai.key}`, 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(b),
-        signal: AbortSignal.timeout(timeoutMs),
-    });
+        signal,
+    }), timeoutMs);
     let res = await send(body);
     // A model that doesn't take the thinking switch: ask again without it.
     if (res.status === 400 || res.status === 422) {
