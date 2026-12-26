@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import './src/log.js'; // first: from here on every line is one of ours
-import { ensureTtlIndex, behaviorRetentionDays, corsOptions, staffLog } from '@oykloom/events';
+import { ensureTtlIndex, behaviorRetentionDays, corsOptions, createLife, staffLog } from '@oykloom/events';
 import { refuseOperators } from '@oykloom/events/guard';
 import { seeCalls } from '@oykloom/events/see';
 import express from 'express';
@@ -26,6 +26,7 @@ import { startLetterSizes } from './src/services/catalog/letterSizes.js';
 import { startSellerReview } from './src/services/sellers/sellerReview.js';
 import { startSettings } from './src/services/settings/platformSettings.js';
 import { startStaffNews } from './src/services/admin/staffNews.js';
+import { startAdsQualityJob } from './src/services/ads/adsService.js';
 
 const SERVICE = 'seller-service';
 const app = express();
@@ -53,11 +54,14 @@ const keepBehaviour = () => ensureTtlIndex(mongoose.connection.db, 'userevents',
     .catch((err) => console.warn(`[retention] userevents TTL not set: ${err.message}`));
 if (mongoose.connection.readyState === 1) keepBehaviour();
 else mongoose.connection.once('connected', keepBehaviour);
-startPayoutScheduler(); // seller payouts every day (PAYOUT_SCHEDULE=off to stop)
-startSlaScheduler(); // same-day orders not shipped within 24 hours are cancelled (SLA_SCHEDULE=off to stop)
-startPartnerWebhooks(); // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
-startSellerReview(); // new sellers are checked and approved automatically (SELLER_REVIEW=off to stop)
-startListingReview(); // listings in review are checked automatically (LISTING_REVIEW=off to stop)
+const timers = [
+    startPayoutScheduler(), // seller payouts every day (PAYOUT_SCHEDULE=off to stop)
+    startSlaScheduler(), // same-day orders not shipped within 24 hours are cancelled (SLA_SCHEDULE=off to stop)
+    startPartnerWebhooks(), // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
+    startSellerReview(), // new sellers are checked and approved automatically (SELLER_REVIEW=off to stop)
+    startListingReview(), // listings in review are checked automatically (LISTING_REVIEW=off to stop)
+    startAdsQualityJob(), // ad quality for the auction of the sponsored places
+];
 startLetterSizes(); // 3XL and 4XL on size tags that have XL (CATALOG_LETTER_SIZES=off to stop)
 
 app.use('/v1/admin', adminModule);
@@ -72,6 +76,7 @@ app.get('/', (req, res) => {
 // connected; Kafka problems are reported but don't fail the check, because
 // the service keeps working without Kafka (events wait in the outbox).
 app.get('/health', async (req, res) => {
+    if (life.stopping()) return res.status(503).json({ status: 'stopping', service: SERVICE });
     const db = mongoose.connection.readyState === 1 ? 'up' : 'down';
     res.status(db === 'up' ? 200 : 503).json({
         status: db === 'up' ? 'ok' : 'degraded',
@@ -88,14 +93,5 @@ const server = app.listen(PORT, () => {
     console.log(`${SERVICE} running on http://localhost:${PORT}`); // /health · /v1/admin/* (admin panel) · /v1/seller/* (seller panel) · /v1/partner/* (partner apps)
 });
 
-async function shutdown(signal) {
-    console.log(`${SERVICE}: ${signal} received, shutting down`);
-    // A stuck Kafka or Redis close must not keep the process alive (Docker kills it after 10 s anyway).
-    setTimeout(() => process.exit(1), 8000).unref();
-    server.close();
-    await stopEvents();
-    await mongoose.disconnect().catch(() => {});
-    process.exit(0);
-}
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+// A release or a restart: calls under way get their answer first (packages/events/src/life.js).
+const life = createLife({ server, background: timers.map((t) => t.stop), close: [stopEvents, () => mongoose.disconnect()] });

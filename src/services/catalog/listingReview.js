@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { createLease, sleep, restrictedGoods, restrictedText } from '@oykloom/events';
+import { restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
 import ProductImage from '../../models/products/productImage.js';
@@ -573,34 +573,19 @@ async function refreshWarnings(productId, photo) {
 /** Runs reviewDue every LISTING_REVIEW_MS (default 20 s); one instance at a time. LISTING_REVIEW=off stops it. */
 export function startListingReview({ logger = console } = {}) {
     if (String(process.env.LISTING_REVIEW || 'on').toLowerCase() === 'off') return { stop() {} };
-    const every = Number(process.env.LISTING_REVIEW_MS || 20 * 1000);
-    let stopped = false;
     let marked = false;
     let photosAt = 0;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:listing-review', { ttlMs: 10 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(every);
-            if (stopped || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); }
-                const n = await reviewDue({ logger });
-                if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
-                // Main photos of products listed before the photo check, a few at a time.
-                if (Date.now() >= photosAt) {
-                    const photos = await checkPhotosDue({ logger, onChecked: refreshWarnings });
-                    photosAt = Date.now() + (photos ? 0 : 5 * 60 * 1000);
-                    if (photos) logger.log(`[listing-review] looked at ${photos} main photo(s)`);
-                }
-            } catch (err) {
-                logger.warn(`[listing-review] run failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
+    return startTimer(mongoose.connection, 'seller-service:listing-review', async () => {
+        if (!marked) { marked = true; await markLiveProducts({ logger }); await noteRestrictedOnSale({ logger }); }
+        const n = await reviewDue({ logger });
+        if (n) logger.log(`[listing-review] checked ${n} listing(s)`);
+        // Main photos of products listed before the photo check, a few at a time.
+        if (Date.now() >= photosAt) {
+            const photos = await checkPhotosDue({ logger, onChecked: refreshWarnings });
+            photosAt = Date.now() + (photos ? 0 : 5 * 60 * 1000);
+            if (photos) logger.log(`[listing-review] looked at ${photos} main photo(s)`);
         }
-    })();
-    return { stop() { stopped = true; } };
+    }, { everyMs: Number(process.env.LISTING_REVIEW_MS || 20 * 1000), logger });
 }
 
 /** Records a staff decision so the automatic review respects it. */

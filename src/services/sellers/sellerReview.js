@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { createLease, sleep } from '@oykloom/events';
+import { startTimer } from '@oykloom/events';
 import User from '../../models/users/user.js';
 import SellerBusinessDetails from '../../models/users/sellerBusinessDetails.js';
 import SellerBankDetails from '../../models/users/sellerBankDetails.js';
@@ -324,25 +324,10 @@ export async function reviewSellersDue({ limit = 50, logger = console, now = Dat
 /** Every minute, one instance at a time: catches sellers who signed up before this, or while the service was down. SELLER_REVIEW=off stops it. */
 export function startSellerReview({ logger = console } = {}) {
     if (String(process.env.SELLER_REVIEW || 'on').toLowerCase() === 'off') return { stop() {} };
-    const every = Number(process.env.SELLER_REVIEW_MS || 60 * 1000);
-    let stopped = false;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:seller-review', { ttlMs: 5 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(every);
-            if (stopped || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                const n = await reviewSellersDue({ logger });
-                if (n) logger.log(`[seller-review] checked ${n} seller(s)`);
-            } catch (err) {
-                logger.warn(`[seller-review] run failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
-        }
-    })();
-    return { stop() { stopped = true; } };
+    return startTimer(mongoose.connection, 'seller-service:seller-review', async () => {
+        const n = await reviewSellersDue({ logger });
+        if (n) logger.log(`[seller-review] checked ${n} seller(s)`);
+    }, { everyMs: Number(process.env.SELLER_REVIEW_MS || 60 * 1000), logger });
 }
 
 /**

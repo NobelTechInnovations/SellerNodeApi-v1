@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { createLease, sleep } from '@oykloom/events';
+import { createLease, startTimer } from '@oykloom/events';
 import Order from '../../models/orders/order.js';
 import OrderProduct from '../../models/orders/orderProduct.js';
 import SellerPayment from '../../models/earn/sellerPayment.js';
@@ -339,26 +339,12 @@ export async function runPayouts(runKey) {
 /** Creates payouts on schedule; one instance runs it at a time. PAYOUT_SCHEDULE=off turns it off. */
 export function startPayoutScheduler({ logger = console } = {}) {
     if (String(process.env.PAYOUT_SCHEDULE || 'daily').toLowerCase() === 'off') return { stop() {} };
-    const check = Number(process.env.PAYOUT_CHECK_MS || 10 * 60 * 1000);
-    let stopped = false;
     let done = null;
-    (async () => {
-        const lease = createLease(mongoose.connection, 'seller-service:payout-run', { ttlMs: 30 * 60 * 1000 });
-        while (!stopped) {
-            await sleep(check);
-            const runKey = payoutRunKey();
-            if (stopped || !runKey || runKey === done || mongoose.connection.readyState !== 1) continue;
-            try {
-                if (!(await lease.acquire())) continue;
-                const r = await runPayouts(runKey);
-                done = runKey;
-                if (r.created || r.failed) logger.log(`[payouts] ${runKey}: ${r.created} payouts, ₹${r.net}${r.failed ? `, ${r.failed} failed` : ''}`);
-            } catch (err) {
-                logger.warn(`[payouts] run failed: ${err.message}`);
-            } finally {
-                await lease.release();
-            }
-        }
-    })();
-    return { stop() { stopped = true; } };
+    return startTimer(mongoose.connection, 'seller-service:payout-run', async () => {
+        const runKey = payoutRunKey();
+        if (!runKey || runKey === done) return;
+        const r = await runPayouts(runKey);
+        done = runKey;
+        if (r.created || r.failed) logger.log(`[payouts] ${runKey}: ${r.created} payouts, ₹${r.net}${r.failed ? `, ${r.failed} failed` : ''}`);
+    }, { everyMs: Number(process.env.PAYOUT_CHECK_MS || 10 * 60 * 1000), logger });
 }
