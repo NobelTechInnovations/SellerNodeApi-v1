@@ -70,7 +70,7 @@ const placeCache = new Map(); // seller id → { at, place }
 /**
  * Where a seller is for GST on Oykloom's fees ({ state_code, intra, source }):
  * the GSTIN if they gave one, else the business pincode, else their default
- * warehouse's state. intra (Delhi) → CGST + SGST, otherwise IGST.
+ * warehouse's state. intra (Oykloom's own state) → CGST + SGST, otherwise IGST.
  */
 export async function sellerGstPlace(sellerId, policy = getPolicy()) {
     const key = String(sellerId || '');

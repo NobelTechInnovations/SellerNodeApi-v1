@@ -23,13 +23,17 @@ export const supportHandlers = (() => {
 
 export const sellerSupportUser = (req) => ({ id: String(req.user._id), name: req.user.name || '', phone: req.user.phone || '' });
 
-/** What the AI may know: the seller's recent orders by status. */
+/** What the chat may know: the seller's recent orders by status. */
 export async function sellerSupportFacts(req) {
     const since = new Date(Date.now() - 30 * 86400e3);
     const rows = await Order.aggregate([
         { $match: { seller_id: req.user._id, createdAt: { $gte: since } } },
         { $group: { _id: '$status', n: { $sum: 1 } } },
+        { $sort: { n: -1 } },
     ]);
-    const orders = rows.map((r) => `${r.n} ${r._id || 'unknown'}`).join(', ') || 'none';
-    return `- Seller ${req.user.name || ''}, email ${req.user.email_verified_at ? 'verified' : 'not verified'}.\n- Orders in the last 30 days: ${orders}.\n- Written support requests (with a reply by email) are under Support ▸ Queries.`;
+    const orders = rows.map((r) => `${r.n} ${String(r._id || 'unknown').replace(/_/g, ' ')}`).join(', ');
+    return [
+        { about: ['order', 'driver', 'payout'], text: orders ? `Your orders of the last 30 days: ${orders}.` : 'You had no orders in the last 30 days.' },
+        { about: ['signin'], text: `Your email is ${req.user.email_verified_at ? 'verified' : 'not verified yet'}.` },
+    ];
 }
