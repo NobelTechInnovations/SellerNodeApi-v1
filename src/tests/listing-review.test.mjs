@@ -26,6 +26,9 @@ process.env.MEDIA_PUBLIC_URL = '/media';
 // New products go live at once here; the tests of the review time set it themselves.
 process.env.LISTING_REVIEW_MINUTES = '0';
 
+// The AI fails on purpose here; the next call may try again at once.
+process.env.OUTSIDE_REST_MS = '0';
+
 const review = await import('../services/catalog/listingReview.js');
 const ai = await import('../services/ai/ai.js');
 const { testAiSettings } = await import('../modules/admin/controllers/aiSettingsController.js');
@@ -201,7 +204,21 @@ test('AI down: tried 3 times, then the rules decide', async () => {
     await review.reviewListing(id, { logger: quiet });
     assert.equal(await statusOf(id), 'published');
     assert.equal((await checkOf(id)).ai, 'error');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4, 'the last time also with the words alone');
+});
+
+test('the AI can’t look at photos for a while: tried again later, then it checks the words alone', async () => {
+    stubClaude();
+    answer = (body) => (Array.isArray(body.messages[0].content) ? Object.assign(new Error('content safety screening is temporarily unavailable'), { status: 503 }) : { ok: true, problems: [] });
+    await ai.saveAiSettings({ provider: 'anthropic', key: 'sk-ant-test-key-not-real-0000000000' });
+    const id = await makeProduct();
+    await review.reviewListing(id, { logger: quiet });
+    if (!Array.isArray(calls[0].body.messages[0].content)) return assert.fail('this product needs a photo for the test');
+    assert.equal((await checkOf(id)).result, 'waiting', 'the photo matters: later once more');
+    await review.reviewListing(id, { logger: quiet });
+    await review.reviewListing(id, { logger: quiet });
+    assert.equal((await checkOf(id)).ai, 'passed');
+    assert.equal(calls.length, 4, 'three tries with the photo, then one without');
 });
 
 test('another copy of the service is checking it: this one leaves it alone', async () => {
@@ -573,4 +590,28 @@ test('the key test asks the model for words and the model for photos', async () 
     out = await run();
     assert.deepEqual([out.words.ok, out.photos.ok], [true, false], 'each model has its own answer');
     assert.match(out.photos.error, /NVIDIA account/);
+});
+
+test('the key test names the models that this key may use when the chosen one is refused', async () => {
+    await ai.saveAiSettings({ provider: 'nvidia', model: 'any/refused', photo_model: 'any/refused', key: 'nvapi-test-key-not-real-000000000000' });
+    const allowed = new Set(['nvidia/nemotron-3.5-super-vl-120b-a12b', 'qwen/qwen4-35b-a3b']);
+    globalThis.fetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        const photo = Array.isArray(body.messages[1].content);
+        if (!allowed.has(body.model) || (photo && body.model.startsWith('qwen'))) return new Response(JSON.stringify({ detail: "Function 'x': Not found for account 'y'" }), { status: 404 });
+        return new Response(JSON.stringify({ choices: [{ message: { content: photo ? '{"answer":"red"}' : '{"answer":true}' }, finish_reason: 'stop' }] }), { headers: { 'content-type': 'application/json' } });
+    };
+    let sent;
+    const res = { status() { return this; }, json(body) { sent = body; return this; } };
+    await testAiSettings({}, res);
+    const { words, photos } = sent.data;
+    assert.deepEqual([words.ok, words.works.sort()], [false, [...allowed].sort()]);
+    assert.deepEqual([photos.ok, photos.works], [false, ['nvidia/nemotron-3.5-super-vl-120b-a12b']], 'for photos only what can see');
+
+    // a wrong key: no use in trying others
+    let calls = 0;
+    globalThis.fetch = async () => { calls += 1; return new Response(JSON.stringify({ detail: 'no' }), { status: 401 }); };
+    await testAiSettings({}, res);
+    assert.equal(calls, 2);
+    assert.equal(sent.data.words.works, undefined);
 });

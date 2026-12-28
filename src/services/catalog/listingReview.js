@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { photoRefused, restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
+import { photoRefused, photoUnread, restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
 import { alone } from '@oykloom/events/fast';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
@@ -310,8 +310,8 @@ function listingFacts(l) {
     ].filter(Boolean).join('\n');
 }
 
-/** passed | flagged (problems) | declined | error (message) */
-async function aiVerdict(l, setup, logger) {
+/** passed | flagged (problems) | declined | error (message). last: there is no later try, so the words alone must do when photos can't be read just now. */
+async function aiVerdict(l, setup, logger, last) {
     try {
         // The AI also looks at the main photo.
         const photo = l.images[0] ? await photoForAi(l.images[0]).catch(() => null) : null;
@@ -323,13 +323,14 @@ async function aiVerdict(l, setup, logger) {
             effort: 'low',
             setup,
             timeoutMs: 60 * 1000,
+            waitsMs: [], // the review itself comes back later
         });
         let json;
         try {
             json = await ask(photo ? [photo] : []);
         } catch (err) {
-            if (!photo || !photoRefused(err)) throw err;
-            json = await ask([]); // the AI refused the photo: the words alone
+            if (!photo || !(last ? photoUnread(err) : photoRefused(err))) throw err;
+            json = await ask([]); // the words alone
         }
         const problems = (Array.isArray(json.problems) ? json.problems : [])
             .map((p) => String(p || '').trim()).filter(Boolean).map((p) => p.slice(0, 300)).slice(0, 5);
@@ -419,8 +420,8 @@ async function runReview(productId, { ai: aiMode = 'inline', logger = console } 
             check = { ...base, result: 'waiting', ai: 'pending', ai_tries: sameContent ? prior.ai_tries || 0 : 0 };
             followUp = true;
         } else {
-            const verdict = await aiVerdict(listing, setup, logger);
             const tries = (sameContent ? prior.ai_tries || 0 : 0) + 1;
+            const verdict = await aiVerdict(listing, setup, logger, tries >= AI_TRIES);
             if (verdict.state === 'passed') {
                 pass({ ai: 'passed' });
             } else if (verdict.state === 'flagged' || verdict.state === 'declined') {

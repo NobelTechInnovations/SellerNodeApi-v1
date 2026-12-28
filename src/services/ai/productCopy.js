@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { photoRefused } from '@oykloom/events';
+import { photoUnread } from '@oykloom/events';
 import { createAttempts } from '@oykloom/events/fast';
 import Category from '../../models/products/category.js';
 import CategoryAttribute from '../../models/products/categoryAttribute.js';
@@ -66,15 +66,15 @@ async function productPhotos(urls, logger) {
 }
 
 /**
- * One answer with the photos; if the AI refuses a photo, once more
- * without them. prompt(n) words the request for n photos.
+ * One answer with the photos; if the AI refuses a photo or can't look at
+ * photos just now, once more without them. prompt(n) words the request for n photos.
  */
 async function askWithPhotos({ prompt, photos, logger, ...args }) {
     try {
         return { json: await completeJson({ ...args, prompt: prompt(photos.length), images: photos }), used: photos.length };
     } catch (err) {
-        if (!photos.length || !photoRefused(err)) throw err;
-        logger.warn?.(`[ai] photo refused, asking again without it: ${err.message}`);
+        if (!photos.length || !photoUnread(err)) throw err;
+        logger.warn?.(`[ai] photo not read, asking again without it: ${err.message}`);
         return { json: await completeJson({ ...args, prompt: prompt(0), images: [] }), used: 0 };
     }
 }
