@@ -100,6 +100,19 @@ export async function analysePhoto(buf) {
     }
 }
 
+/**
+ * A photo to try the AI with: a red block on a grey, grainy ground, as big as a phone's photo of a menu page (about
+ * 1 MB), so a model that takes only tiny ones shows it here. → { media_type, data } or null.
+ */
+export async function trialPhoto() {
+    const sharp = await decoder();
+    if (!sharp) return null;
+    const block = await sharp({ create: { width: 900, height: 900, channels: 3, background: '#e01010' } }).png().toBuffer();
+    const out = await sharp({ create: { width: 1600, height: 2000, channels: 3, noise: { type: 'gaussian', mean: 150, sigma: 14 } } })
+        .greyscale().composite([{ input: block, gravity: 'centre' }]).toColourspace('srgb').jpeg({ quality: 92 }).toBuffer();
+    return { media_type: 'image/jpeg', data: out.toString('base64') };
+}
+
 /** A small JPEG of the photo for the AI check: { media_type, data } or null. */
 export async function photoForAi(url) {
     const sharp = await decoder();

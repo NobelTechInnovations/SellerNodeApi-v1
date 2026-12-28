@@ -28,6 +28,7 @@ process.env.LISTING_REVIEW_MINUTES = '0';
 
 const review = await import('../services/catalog/listingReview.js');
 const ai = await import('../services/ai/ai.js');
+const { testAiSettings } = await import('../modules/admin/controllers/aiSettingsController.js');
 const { writeProductCopy, suggestCategory } = await import('../services/ai/productCopy.js');
 const { media } = await import('../utils/s3Service.js');
 const { default: Product } = await import('../models/products/product.js');
@@ -537,5 +538,39 @@ test('settings: the key is sealed and never shown', async () => {
     const doc = await AiSetting.findById('ai').lean();
     assert.ok(!doc.key_sealed.includes('nvapi-test'));
     await assert.rejects(ai.saveAiSettings({ provider: 'anthropic', key: 'nvapi-test-key-not-real-000000000000' }), /NVIDIA key/);
-    await assert.rejects(ai.saveAiSettings({ provider: 'anthropic', model: 'gpt-4' }), /Choose one of/);
+    assert.equal(view.key_end, '•••• 0000', 'only its end, to tell it from another key');
+    assert.equal(view.photo_model, 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'another model looks at photos');
+    await assert.rejects(ai.saveAiSettings({ provider: 'anthropic', model: 'claude-opus-5-6' }), /Paste the key for Claude/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'nvidia', model: 'two words' }), /no spaces/);
+
+    // any model, without a list to choose from
+    await ai.saveAiSettings({ provider: 'nvidia', model: 'moonshotai/kimi-k3.1-pro', photo_model: 'google/gemma-3-12b-it' });
+    const setup = await ai.aiSetup();
+    assert.deepEqual([setup.model, setup.photoModel], ['moonshotai/kimi-k3.1-pro', 'google/gemma-3-12b-it']);
+});
+
+test('the key test asks the model for words and the model for photos', async () => {
+    await ai.saveAiSettings({ provider: 'nvidia', model: 'any/words', photo_model: 'any/eyes', key: 'nvapi-test-key-not-real-000000000000' });
+    const asked = [];
+    let eyes = () => ({ choices: [{ delta: { content: '{"answer":"Red"}' }, finish_reason: 'stop' }] });
+    globalThis.fetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        asked.push(body);
+        const out = body.model === 'any/words' ? { choices: [{ delta: { content: '{"answer":true}' }, finish_reason: 'stop' }] } : eyes();
+        return out.detail ? new Response(JSON.stringify(out), { status: 404 }) : new Response(`data: ${JSON.stringify(out)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+    };
+    const run = async () => {
+        let sent;
+        const res = { status() { return this; }, json(body) { sent = body; return this; } };
+        await testAiSettings({}, res);
+        return sent.data;
+    };
+    let out = await run();
+    assert.deepEqual([out.words.model, out.words.ok, out.photos.model, out.photos.ok], ['any/words', true, 'any/eyes', true]);
+    const look = asked.find((b) => b.model === 'any/eyes');
+    assert.match(look.messages[1].content[0].image_url.url, /^data:image\/jpeg;base64,/);
+    eyes = () => ({ detail: "Function 'x': Not found for account 'y'" });
+    out = await run();
+    assert.deepEqual([out.words.ok, out.photos.ok], [true, false], 'each model has its own answer');
+    assert.match(out.photos.error, /NVIDIA account/);
 });

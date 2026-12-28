@@ -398,7 +398,7 @@ async function storeSealed(sealed, metaPatch) {
 export async function shareAiKey(setup) {
     if (!settingsSecretReady()) return false;
     const { sealed } = await sealedNow();
-    const want = setup ? { provider: setup.provider, model: setup.model, key: setup.key } : null;
+    const want = setup ? { provider: setup.provider, model: setup.model, photo_model: setup.photoModel, key: setup.key } : null;
     const have = sealed.ai ? openSettings(sealed.ai) : null;
     if (JSON.stringify(want) === JSON.stringify(have)) return false;
     const next = { ...sealed };

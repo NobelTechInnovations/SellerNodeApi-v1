@@ -1,9 +1,10 @@
-import { aiSettingsView, saveAiSettings, aiSetup, completeJson } from '../../../services/ai/ai.js';
+import { aiSettingsView, saveAiSettings, aiSetup, completeJson, modelNames } from '../../../services/ai/ai.js';
+import { trialPhoto } from '../../../services/catalog/mainImage.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { shareAiKey } from '../../../services/settings/platformSettings.js';
 
-// Settings ▸ AI in the admin panel: the provider and key behind the automatic
-// listing check and "Write with AI". The key is write-only: it is never returned.
+// Settings ▸ AI in the admin panel: the company, models and key behind everything the AI does on
+// Oykloom. The key is write-only: only its last 4 characters are returned.
 
 /** GET /v1/admin/settings/ai */
 export const getAiSettings = async (req, res) => {
@@ -15,7 +16,7 @@ export const getAiSettings = async (req, res) => {
     }
 };
 
-/** PUT /v1/admin/settings/ai { provider, model, key?, clear_key?, review_enabled, fill_enabled } */
+/** PUT /v1/admin/settings/ai { provider, model, photo_model, key?, clear_key?, review_enabled, fill_enabled } */
 export const putAiSettings = async (req, res) => {
     try {
         const settings = await saveAiSettings(req.body || {}, req.admin?._id);
@@ -28,25 +29,34 @@ export const putAiSettings = async (req, res) => {
     }
 };
 
-/** POST /v1/admin/settings/ai/test — one tiny request with the saved key. */
-export const testAiSettings = async (req, res) => {
+/** GET /v1/admin/settings/ai/models?provider= : the names to choose from; any other name may be typed too. */
+export const getAiModels = async (req, res) => {
     try {
-        const setup = await aiSetup();
-        if (!setup) return sendError(res, 'Save a key first.', null, 400);
-        const started = Date.now();
-        const json = await completeJson({
-            system: 'You answer with JSON only.',
-            prompt: 'Answer with {"ok": true}.',
-            schema: { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } },
-            effort: 'low',
-            maxTokens: 2000,
-            timeoutMs: 45 * 1000,
-            setup,
-        });
-        if (json.ok !== true) return sendError(res, 'The AI answered, but not as expected. Try another model.', null, 502);
-        return sendSuccess(res, 'The AI key works', { provider: setup.provider, model: setup.model, ms: Date.now() - started });
+        return sendSuccess(res, 'AI models', { models: await modelNames(String(req.query.provider || '')) });
     } catch (err) {
-        const message = err.code === 'key_rejected' ? 'The provider did not accept this key.' : err.message;
-        return sendError(res, message, null, err.status && err.status < 600 ? err.status : 502);
+        return sendError(res, err.message, null, err.status || 500);
     }
+};
+
+const one = (type) => ({ type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type } } });
+
+/** POST /v1/admin/settings/ai/test: one small question to the model for words and one to the model for photos. */
+export const testAiSettings = async (req, res) => {
+    const setup = await aiSetup().catch(() => null);
+    if (!setup) return sendError(res, 'Save a key first.', null, 400);
+    const ask = async (model, question, right) => {
+        const started = Date.now();
+        try {
+            const { answer } = await completeJson({ system: 'You answer with JSON only.', effort: 'low', maxTokens: 2000, timeoutMs: 45 * 1000, setup, ...question });
+            return right(answer) ? { model, ok: true, ms: Date.now() - started } : { model, ok: false, error: 'It answered, but not as expected. Try another model.' };
+        } catch (err) {
+            return { model, ok: false, error: err.code === 'key_rejected' ? 'The provider did not accept this key.' : err.message };
+        }
+    };
+    const photo = await trialPhoto().catch(() => null);
+    const [words, photos] = await Promise.all([
+        ask(setup.model, { prompt: 'Answer with {"answer": true}.', schema: one('boolean') }, (a) => a === true),
+        photo && ask(setup.photoModel, { prompt: 'Which colour is the big square in the middle of this photo? Answer with {"answer": "<one English word>"}.', images: [photo], schema: one('string') }, (a) => /red/i.test(a)),
+    ]);
+    return sendSuccess(res, 'AI test', { provider: setup.provider, words, photos });
 };
