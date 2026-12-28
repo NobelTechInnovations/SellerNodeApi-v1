@@ -3,7 +3,7 @@ import { guardedUpload } from '@oykloom/events/guard';
 import { must } from '@oykloom/events/permissions';
 import multer from 'multer';
 import adminAuth from '../../../middleware/adminAuth.js';
-import { getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
+import { getAiModels, getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
 import {
     getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview,
     putPromos, postPromoImage, putOyklaneAds, putOffers, putBanners, putPages, postBannerImage,
@@ -13,6 +13,7 @@ import {
 // Settings ▸ AI. Every staff role can see it; only owners and admins change or test it.
 const router = express.Router();
 router.get('/ai', adminAuth, getAiSettings);
+router.get('/ai/models', adminAuth, getAiModels);
 router.put('/ai', adminAuth, must('settings'), putAiSettings);
 router.post('/ai/test', adminAuth, must('settings'), testAiSettings);
 

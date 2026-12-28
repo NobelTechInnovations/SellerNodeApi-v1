@@ -15,6 +15,7 @@ const orderCustomerSchema = new Schema({
   pincode: { type: String, required: true },
   latitude: { type: Number },
   longitude: { type: Number },
+  exact: { type: Boolean }, // the pin was set on the spot (GPS or the map)
 
 }, { timestamps: true });
 

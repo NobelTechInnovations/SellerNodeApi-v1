@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
+import { photoRefused, restrictedGoods, restrictedText, startTimer } from '@oykloom/events';
 import { alone } from '@oykloom/events/fast';
 import Product from '../../models/products/product.js';
 import ProductDescription from '../../models/products/productDescription.js';
@@ -313,8 +313,8 @@ function listingFacts(l) {
 /** passed | flagged (problems) | declined | error (message) */
 async function aiVerdict(l, setup, logger) {
     try {
-        // Claude also looks at the main photo (NVIDIA's model here reads text only).
-        const photo = setup.provider === 'anthropic' && l.images[0] ? await photoForAi(l.images[0]).catch(() => null) : null;
+        // The AI also looks at the main photo.
+        const photo = l.images[0] ? await photoForAi(l.images[0]).catch(() => null) : null;
         const ask = (images) => completeJson({
             system: POLICY_SYSTEM,
             prompt: images.length ? `${listingFacts(l)}\n\nThe attached photo is the main photo.` : listingFacts(l),
@@ -328,8 +328,8 @@ async function aiVerdict(l, setup, logger) {
         try {
             json = await ask(photo ? [photo] : []);
         } catch (err) {
-            if (!photo || err.upstream !== 400) throw err;
-            json = await ask([]); // the API refused the photo: the words alone
+            if (!photo || !photoRefused(err)) throw err;
+            json = await ask([]); // the AI refused the photo: the words alone
         }
         const problems = (Array.isArray(json.problems) ? json.problems : [])
             .map((p) => String(p || '').trim()).filter(Boolean).map((p) => p.slice(0, 300)).slice(0, 5);

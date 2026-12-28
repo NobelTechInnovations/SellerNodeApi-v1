@@ -23,7 +23,8 @@ const sellerBusinessDetailsSchema = new mongoose.Schema({
       default: [0, 0]
     }
   },
-  // Where the point came from: seller (GPS or map), address or pincode (looked up, so roughly right)
+  // Where the point came from: exact (set on the spot: GPS or the map), seller (from the seller, not known how),
+  // address, area or pincode (looked up, so roughly right)
   location_source: { type: String, default: null },
 
   documents: { type: mongoose.Schema.Types.Mixed }, // Accepts any JSON-like object

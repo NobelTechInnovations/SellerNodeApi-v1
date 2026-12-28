@@ -55,6 +55,16 @@ export function coordsFromBody(body = {}) {
   return null;
 }
 
+/**
+ * location_source for a point the seller or staff sent: 'exact' when their page says it was set on the spot (GPS, or
+ * placed on the map), what it was when the point didn't move, else 'seller'.
+ */
+export function pinSource(coords, body, business) {
+  if (body?.exact === true) return 'exact';
+  const was = storedCoords(business);
+  return was && was[0] === coords[0] && was[1] === coords[1] && business.location_source ? business.location_source : 'seller';
+}
+
 function storedCoords(doc) {
   const c = doc?.location?.coordinates;
   return Array.isArray(c) && c.length === 2 ? validLngLat(c[0], c[1]) : null;

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { photoRefused } from '@oykloom/events';
 import { createAttempts } from '@oykloom/events/fast';
 import Category from '../../models/products/category.js';
 import CategoryAttribute from '../../models/products/categoryAttribute.js';
@@ -46,11 +47,9 @@ function imageType(buf) {
 
 /**
  * The seller's first photos for the AI to look at, read from Oykloom's own
- * storage only (an address anywhere else is skipped). Claude only: NVIDIA's
- * model here reads text.
+ * storage only (an address anywhere else is skipped).
  */
-async function productPhotos(setup, urls, logger) {
-    if (setup.provider !== 'anthropic') return [];
+async function productPhotos(urls, logger) {
     const photos = [];
     for (const url of urls) {
         if (photos.length >= PHOTOS_PER_REQUEST) break;
@@ -67,14 +66,14 @@ async function productPhotos(setup, urls, logger) {
 }
 
 /**
- * One answer with the photos; if the API refuses a photo (400), once more
+ * One answer with the photos; if the AI refuses a photo, once more
  * without them. prompt(n) words the request for n photos.
  */
 async function askWithPhotos({ prompt, photos, logger, ...args }) {
     try {
         return { json: await completeJson({ ...args, prompt: prompt(photos.length), images: photos }), used: photos.length };
     } catch (err) {
-        if (!photos.length || err.upstream !== 400) throw err;
+        if (!photos.length || !photoRefused(err)) throw err;
         logger.warn?.(`[ai] photo refused, asking again without it: ${err.message}`);
         return { json: await completeJson({ ...args, prompt: prompt(0), images: [] }), used: 0 };
     }
@@ -158,7 +157,7 @@ export async function suggestCategory(sellerId, input = {}, { logger = console }
     const all = await leafCategories();
     if (!all.length) throw new AiError(409, 'There are no categories to choose from yet.', 'no_categories');
     const list = narrow(all, `${title} ${description}`);
-    const photos = await productPhotos(setup, urls, logger);
+    const photos = await productPhotos(urls, logger);
     // The rules and the list stay the same from product to product: cached.
     const system = [
         { type: 'text', text: CATEGORY_RULES },
@@ -281,7 +280,7 @@ export async function writeProductCopy(sellerId, input = {}, { logger = console 
     const urls = photoUrls(input.images);
     if (!title && !description && !urls.length) throw new AiError(400, 'Add a photo or type the product name first.', 'too_little');
     await throttle(sellerId);
-    const photos = await productPhotos(setup, urls, logger);
+    const photos = await productPhotos(urls, logger);
     if (!title && !description && !photos.length) throw new AiError(400, 'Type the product name or a few words about it first.', 'too_little');
 
     const { path, attributes } = await categoryFacts(input.category_id);

@@ -8,7 +8,7 @@ import { addressOf } from '@oykloom/events/guard';
 import { tryPassword } from '../../../utils/password.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
-import { coordsFromBody, upsertSellerZone } from '../../../services/serviceableZoneService.js';
+import { coordsFromBody, pinSource, upsertSellerZone } from '../../../services/serviceableZoneService.js';
 import { reviewAndView } from '../../../services/sellers/sellerReview.js';
 import { accountProblem, cleanId, gstinProblem, ifscProblem, panProblem, pincodeProblem } from '../../../services/sellers/indiaIds.js';
 import { locateAddress } from '../../../services/sellers/places.js';
@@ -275,7 +275,7 @@ export const businessDetails = async (req, res) => {
 
       // The shop's point: what the seller gave, else looked up from the address.
       let coordinates = coordsFromBody(req.body) || null;
-      let source = coordinates ? 'seller' : null;
+      let source = coordinates ? pinSource(coordinates, req.body, await SellerBusinessDetails.findOne({ seller_id: sellerId }, { location: 1, location_source: 1 }).lean()) : null;
       if (!coordinates) {
           const found = await locateAddress({ address, pincode });
           if (found) { coordinates = [found.longitude, found.latitude]; source = found.source; }
