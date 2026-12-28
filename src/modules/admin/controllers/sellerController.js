@@ -16,6 +16,7 @@ import {
   upsertSellerZone,
   zoneLimits,
   zoneView,
+  pinSource,
 } from '../../../services/serviceableZoneService.js';
 /** The approval check as staff see it (services/sellers/sellerReview.js). */
 const staffReview = (r) => (r ? {
@@ -418,6 +419,7 @@ export const getSellerZone = async (req, res) => {
         pincode: business.pincode,
         latitude: business.location?.coordinates?.[1] ?? null,
         longitude: business.location?.coordinates?.[0] ?? null,
+        exact: business.location_source === 'exact',
       } : null,
       delivery_area: zoneView(zone),
       limits: zoneLimits(),
@@ -451,7 +453,8 @@ export const updateSellerZone = async (req, res) => {
     if (!result.ok) return sendError(res, result.error, {}, 400);
 
     if (coords) {
-      await SellerBusinessDetails.updateOne({ seller_id: id }, { $set: { location: { type: 'Point', coordinates: coords } } });
+      const business = await SellerBusinessDetails.findOne({ seller_id: id }, { location: 1, location_source: 1 }).lean();
+      await SellerBusinessDetails.updateOne({ seller_id: id }, { $set: { location: { type: 'Point', coordinates: coords }, location_source: pinSource(coords, req.body, business) } });
     }
 
     return sendSuccess(res, 'Delivery area updated', { delivery_area: zoneView(result.zone), limits: zoneLimits() });

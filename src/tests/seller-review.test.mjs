@@ -24,6 +24,7 @@ const { _setPlacesTransport } = await import('@oykloom/events/places');
 const ids = await import('../services/sellers/indiaIds.js');
 const review = await import('../services/sellers/sellerReview.js');
 const { saveReviewSettings, reviewSettings } = await import('../services/settings/reviewSettings.js');
+const { orderPlaces } = await import('../events/orderEvents.js');
 const { default: User } = await import('../models/users/user.js');
 const { default: Business } = await import('../models/users/sellerBusinessDetails.js');
 const { default: Bank } = await import('../models/users/sellerBankDetails.js');
@@ -160,6 +161,22 @@ test('held for details: the seller sees exactly what to correct, and correcting 
     const bad = await call(await newSeller(), 'POST', '/user/business-data', { ...steps.business, documents: { tax_id: '08ABCPE9001F1Z0' } });
     assert.equal(bad.status, 400);
     assert.match(bad.message, /typing mistake/);
+});
+
+test('the shop’s pin is exact only when it was set on the spot, and stays so until it moves', async () => {
+    const s = await signUp(30);
+    const source = async () => (await Business.findOne({ seller_id: s.id }).lean()).location_source;
+    const exact = async () => (await orderPlaces({ _id: new mongoose.Types.ObjectId(), seller_id: s.id })).shop.exact;
+    assert.deepEqual([await source(), await exact()], ['seller', false]);
+    const at = { latitude: 26.9, longitude: 75.74 };
+    assert.equal((await call(s.id, 'PUT', '/accounts/delivery-area', { ...at, radius_km: 20, exact: true })).status, 200);
+    assert.deepEqual([await source(), await exact()], ['exact', true]);
+    await call(s.id, 'PUT', '/accounts/delivery-area', { ...at, radius_km: 30 });
+    assert.equal(await exact(), true, 'only the radius changed');
+    const area = (await call(s.id, 'GET', '/accounts/delivery-area')).data;
+    assert.equal(area.store.exact, true, 'the panel knows whether to ask for the exact spot');
+    await call(s.id, 'PUT', '/accounts/delivery-area', { latitude: 26.95, longitude: 75.74 });
+    assert.equal(await exact(), false, 'moved by an app that doesn’t say how');
 });
 
 test('no GPS: the store’s point comes from the address; city names are cleaned', async () => {

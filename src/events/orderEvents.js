@@ -152,6 +152,7 @@ export async function createSellerOrder(event) {
         pincode: delivery.pincode || 'N/A',
         latitude: delivery.latitude,
         longitude: delivery.longitude,
+        exact: delivery.exact === true,
     });
 
     const lines = await OrderProduct.insertMany((d.items || []).map((i) => ({
@@ -363,7 +364,7 @@ export async function requestDelivery(order, { forceLocal = false } = {}) {
     }));
 }
 
-/** The shop and the buyer of an order as a driver needs them: name, phone, address, PIN and [lng, lat]. */
+/** The shop and the buyer of an order as a driver needs them: name, phone, address, PIN and [lng, lat] (exact: set on the spot). */
 export async function orderPlaces(order) {
     const [customer, business, zone, seller] = await Promise.all([
         order.orderCustomer ? OrderCustomer.findById(order.orderCustomer).lean() : OrderCustomer.findOne({ orderId: order._id }).lean(),
@@ -387,6 +388,7 @@ export async function orderPlaces(order) {
             address: business?.business_address || zone?.seller_info?.business_address || 'N/A',
             pincode: business?.pincode || zone?.seller_info?.pincode || 'N/A',
             coordinates: pickupCoords,
+            exact: business?.location_source === 'exact' && String(pickupCoords) === String(business.location?.coordinates),
         },
         buyer: {
             name: customer?.name || 'Customer',
@@ -394,6 +396,7 @@ export async function orderPlaces(order) {
             address: customer?.address || 'N/A',
             pincode: customer?.pincode || 'N/A',
             coordinates: dropCoords,
+            exact: Boolean(dropCoords) && customer.exact === true,
         },
     };
 }

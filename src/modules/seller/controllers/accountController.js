@@ -8,6 +8,7 @@ import {
   upsertSellerZone,
   zoneLimits,
   zoneView,
+  pinSource,
 } from '../../../services/serviceableZoneService.js';
 import { reviewAndView, reviewFor, sellerReviewView } from '../../../services/sellers/sellerReview.js';
 import { accountProblem, cleanId, ifscProblem } from '../../../services/sellers/indiaIds.js';
@@ -303,10 +304,10 @@ export const updateBusinessDetails = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid store location (latitude / longitude)' });
     }
     const location = coords ? { type: 'Point', coordinates: coords } : undefined;
-    const location_source = coords ? 'seller' : undefined;
 
     // Find existing business details or create new ones
     let businessDetails = await SellerBusinessDetails.findOne({ seller_id: sellerId });
+    const location_source = coords ? pinSource(coords, req.body, businessDetails) : undefined;
 
     if (businessDetails) {
       // Update existing business details (fields not sent are left as they are)
@@ -703,7 +704,7 @@ export const getDeliveryArea = async (req, res) => {
     const sellerId = req.user._id;
     const [zone, business] = await Promise.all([
       getSellerZone(sellerId),
-      SellerBusinessDetails.findOne({ seller_id: sellerId }).select('business_name business_address pincode location').lean(),
+      SellerBusinessDetails.findOne({ seller_id: sellerId }).select('business_name business_address pincode location location_source').lean(),
     ]);
     return res.status(200).json({
       success: true,
@@ -715,6 +716,7 @@ export const getDeliveryArea = async (req, res) => {
           pincode: business.pincode,
           latitude: business.location?.coordinates?.[1] ?? null,
           longitude: business.location?.coordinates?.[0] ?? null,
+          exact: business.location_source === 'exact',
         } : null,
         limits: zoneLimits(),
       },
@@ -746,9 +748,10 @@ export const updateDeliveryArea = async (req, res) => {
 
     // The delivery area is centred on the store: keep the business location the same.
     if (coords) {
+      const business = await SellerBusinessDetails.findOne({ seller_id: sellerId }, { location: 1, location_source: 1 }).lean();
       await SellerBusinessDetails.updateOne(
         { seller_id: sellerId },
-        { $set: { location: { type: 'Point', coordinates: coords }, location_source: 'seller' } },
+        { $set: { location: { type: 'Point', coordinates: coords }, location_source: pinSource(coords, req.body, business) } },
       );
     }
 

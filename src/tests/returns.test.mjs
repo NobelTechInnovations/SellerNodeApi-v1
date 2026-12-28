@@ -49,7 +49,7 @@ async function requested({ type = 'same_day', reason = 'damaged', at = NOON, ...
     }
     await ShopOffer.collection.insertOne({ seller_id: seller, product_id: `P${n}`, active: true, price: 5, mrp: 5, stock: 8 });
     await ProductCombination.collection.insertOne({ product_id: `Q${n}`, sku: `SKU-${n}`, stock: 3 });
-    await db('ordercustomers').insertOne({ _id: customer, orderId: _id, name: 'Asha Rao', phone: '9000000101', address: '12 Carter Road', pincode: '400050', latitude: 19.065, longitude: 72.83 });
+    await db('ordercustomers').insertOne({ _id: customer, orderId: _id, name: 'Asha Rao', phone: '9000000101', address: '12 Carter Road', pincode: '400050', latitude: 19.065, longitude: 72.83, exact: true });
     await OrderProduct.collection.insertMany([
         { order_id: _id, sellerId: seller, productId: `P${n}`, qty: 2, total: 500, base_price: 250, product_instance: { name: 'Phone case' } },
         { order_id: _id, sellerId: seller, productId: `Q${n}`, sku: `SKU-${n}`, qty: 1, total: 100, base_price: 100 },
@@ -93,6 +93,7 @@ test('approving a same-day return asks for a driver, with what to check', async 
     assert.deepEqual([ask.order_number, ask.attempt, ask.reason_code], [o.number, 1, 'damaged']);
     assert.deepEqual([ask.pickup.address, ask.pickup.phone, ask.pickup.coordinates], ['12 Carter Road', '9000000101', [72.83, 19.065]]);
     assert.deepEqual([ask.drop.name, ask.drop.coordinates], ['Bandra Shop', [72.8362, 19.0607]]);
+    assert.deepEqual([ask.pickup.exact, ask.drop.exact], [true, false], 'which pins were set on the spot');
     assert.deepEqual(ask.items[0], { name: 'Phone case', sku: null, qty: 1, image: 'https://img.test/p.jpg', amount: 250 });
     assert.deepEqual(ask.buyer_photos, ['/v1/shop/return-photos/a']);
     assert.ok(ask.plan.photos.length >= 3 && ask.plan.checks.some((c) => c.key === 'problem_seen'));
