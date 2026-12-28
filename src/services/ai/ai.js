@@ -20,8 +20,16 @@ export { AiError };
 
 const COMPANIES = Object.freeze({
     anthropic: { label: 'Claude (Anthropic)', known: ['claude-opus-5-6', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
-    nvidia: { label: 'NVIDIA', known: [AI_MODELS.nvidia.text, AI_MODELS.nvidia.photo, 'moonshotai/kimi-k3.1-pro', 'google/gemma-3-12b-it'] },
+    nvidia: {
+        label: 'NVIDIA',
+        known: [AI_MODELS.nvidia.text, AI_MODELS.nvidia.photo, 'nvidia/nemotron-3.5-lightning-30b-a3b', 'qwen/qwen4-35b-a3b', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'google/gemma-3-12b-it'],
+        // can look at photos
+        eyes: [AI_MODELS.nvidia.photo, 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'google/gemma-3-12b-it'],
+    },
 });
+
+/** What to try when a chosen model can't be used: NVIDIA lets each account use only some of its models, and doesn't say which. */
+export const modelsToTry = (provider, job) => COMPANIES[provider]?.[job === 'photos' ? 'eyes' : 'known'] || [];
 
 let cached = { at: 0, doc: undefined };
 const CACHE_MS = 30 * 1000;
@@ -133,6 +141,6 @@ export async function completeJson({ effort = 'low', timeoutMs = 60 * 1000, setu
         return await askWith(ai, { ...question, effort, timeoutMs });
     } catch (err) {
         if (err instanceof AiError) throw err;
-        throw new AiError(502, err.name === 'TimeoutError' ? 'The AI took too long to answer.' : `AI request failed: ${err.message}`, 'ai_failed');
+        throw Object.assign(new AiError(502, err.name === 'TimeoutError' ? 'The AI took too long to answer.' : `AI request failed: ${err.message}`, 'ai_failed'), { away: err.away });
     }
 }

@@ -1,4 +1,4 @@
-import { aiSettingsView, saveAiSettings, aiSetup, completeJson, modelNames } from '../../../services/ai/ai.js';
+import { aiSettingsView, saveAiSettings, aiSetup, completeJson, modelNames, modelsToTry } from '../../../services/ai/ai.js';
 import { trialPhoto } from '../../../services/catalog/mainImage.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { shareAiKey } from '../../../services/settings/platformSettings.js';
@@ -40,23 +40,36 @@ export const getAiModels = async (req, res) => {
 
 const one = (type) => ({ type: 'object', additionalProperties: false, required: ['answer'], properties: { answer: { type } } });
 
-/** POST /v1/admin/settings/ai/test: one small question to the model for words and one to the model for photos. */
+/**
+ * POST /v1/admin/settings/ai/test: one small question to the model for words and one to the model for photos.
+ * Is one of them refused, the company's other models are tried: works = the ones this key may use.
+ */
 export const testAiSettings = async (req, res) => {
     const setup = await aiSetup().catch(() => null);
     if (!setup) return sendError(res, 'Save a key first.', null, 400);
-    const ask = async (model, question, right) => {
+    const photo = await trialPhoto().catch(() => null);
+    const jobs = {
+        words: { model: setup.model, question: { prompt: 'Answer with {"answer": true}.', schema: one('boolean') }, right: (a) => a === true },
+        photos: photo && { model: setup.photoModel, question: { prompt: 'Which colour is the big square in the middle of this photo? Answer with {"answer": "<one English word>"}.', images: [photo], schema: one('string') }, right: (a) => /red/i.test(a) },
+    };
+    const ask = async ({ question, right }, model, timeoutMs) => {
         const started = Date.now();
         try {
-            const { answer } = await completeJson({ system: 'You answer with JSON only.', effort: 'low', maxTokens: 2000, timeoutMs: 45 * 1000, setup, ...question });
+            const { answer } = await completeJson({ system: 'You answer with JSON only.', effort: 'low', maxTokens: 2000, timeoutMs, onlyThis: true, setup: { ...setup, model, photoModel: model }, ...question });
             return right(answer) ? { model, ok: true, ms: Date.now() - started } : { model, ok: false, error: 'It answered, but not as expected. Try another model.' };
         } catch (err) {
-            return { model, ok: false, error: err.code === 'key_rejected' ? 'The provider did not accept this key.' : err.message };
+            return err.code === 'key_rejected' ? { model, ok: false, bad_key: true, error: 'The provider did not accept this key.' } : { model, ok: false, error: err.message };
         }
     };
-    const photo = await trialPhoto().catch(() => null);
-    const [words, photos] = await Promise.all([
-        ask(setup.model, { prompt: 'Answer with {"answer": true}.', schema: one('boolean') }, (a) => a === true),
-        photo && ask(setup.photoModel, { prompt: 'Which colour is the big square in the middle of this photo? Answer with {"answer": "<one English word>"}.', images: [photo], schema: one('string') }, (a) => /red/i.test(a)),
-    ]);
+    const check = async (name) => {
+        const job = jobs[name];
+        if (!job) return null;
+        const { bad_key: badKey, ...chosen } = await ask(job, job.model, 30 * 1000);
+        if (chosen.ok || badKey) return chosen;
+        const others = modelsToTry(setup.provider, name).filter((model) => model !== job.model);
+        const tried = await Promise.all(others.map((model) => ask(job, model, 20 * 1000)));
+        return { ...chosen, works: tried.filter((t) => t.ok).map((t) => t.model) };
+    };
+    const [words, photos] = await Promise.all([check('words'), check('photos')]);
     return sendSuccess(res, 'AI test', { provider: setup.provider, words, photos });
 };
