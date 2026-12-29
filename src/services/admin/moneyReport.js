@@ -31,6 +31,9 @@ export class ReportError extends Error {
 const istDay = (d) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Money a seller gives back to a buyer (from a ticket) comes off its payout like a charge, but it is not Oykloom's income.
+const FEES_ONLY = { kind: { $ne: 'ticket_refund' } };
+
 /**
  * Which date an order counts by: 'placed' (createdAt, the default) or
  * 'delivered' (delivered_at: only delivered orders, the basis for revenue
@@ -122,7 +125,7 @@ export async function moneySummary(query = {}) {
             { $sort: { _id: 1 } },
         ]),
         SellerCharge.aggregate([
-            { $match: { createdAt: { $gte: r.start, $lte: r.end } } },
+            { $match: { ...FEES_ONLY, createdAt: { $gte: r.start, $lte: r.end } } },
             { $group: { _id: '$kind', count: { $sum: 1 }, amount: { $sum: '$amount' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' }, total: { $sum: '$total' } } },
         ]),
         AdClick.aggregate([
@@ -252,7 +255,7 @@ export async function moneyBySeller(query = {}) {
             },
         ]),
         SellerCharge.aggregate([
-            { $match: { createdAt: between } },
+            { $match: { ...FEES_ONLY, createdAt: between } },
             { $group: { _id: '$seller_id', amount: { $sum: '$amount' }, cgst: { $sum: '$cgst' }, sgst: { $sum: '$sgst' }, igst: { $sum: '$igst' }, total: { $sum: '$total' } } },
         ]),
         AdClick.aggregate([

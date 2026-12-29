@@ -7,13 +7,14 @@ const { Schema } = mongoose;
  *   late_dispatch        — same-day order shipped after the SLA
  *   auto_cancellation    — same-day order not shipped within 24 hours
  *   seller_cancellation  — the seller rejected or cancelled the order
+ *   ticket_refund        — money back to the buyer from a ticket that the seller bears (staff decide; no GST)
  * One charge per kind per order (the unique index makes retries safe).
  */
 const sellerChargeSchema = new Schema({
   seller_id: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   order_id: { type: Schema.Types.ObjectId, ref: 'Order', required: true },
   order_number: { type: String },
-  kind: { type: String, enum: ['late_dispatch', 'auto_cancellation', 'seller_cancellation'], required: true },
+  kind: { type: String, enum: ['late_dispatch', 'auto_cancellation', 'seller_cancellation', 'ticket_refund'], required: true },
   order_value: { type: Number, default: 0 },
   rate: { type: Number, default: 0 },
   amount: { type: Number, default: 0 },

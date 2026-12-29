@@ -26,6 +26,7 @@ function shortName(name) {
 const visibleNotes = (c) => (c.notes || []).filter((n) => !n.internal).map((n) => ({
     from: n.from === 'buyer' ? 'buyer' : n.from === 'seller' ? 'seller' : 'oykloom',
     text: n.from === 'seller' ? n.text : maskContacts(n.text || ''),
+    photos: n.photos || [],
     by_name: n.from === 'seller' ? n.by_name || null : n.from === 'buyer' ? null : 'Oykloom',
     at: n.at,
 }));

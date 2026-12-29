@@ -252,3 +252,20 @@ test('settings: automatic approval off sends clean sellers to staff; old sign-up
     assert.equal((await User.findById(old.id).lean()).status, 'active');
     assert.equal((await User.findById(s.id).lean()).status, 'active');
 });
+
+test('a bank account and a pickup address saved by several taps are there once', async () => {
+    const id = await signUp(77);
+    const seller = id?.id || id;
+    const before = await Bank.countDocuments({ seller_id: seller });
+    const account = { bank_name: 'HDFC Bank', account_number: '50100999888777', account_holder_name: 'KARTIK SHARMA', branch_name: 'MI Road', ifsc_code: 'HDFC0001234', is_primary: true };
+    const taps = await Promise.all([1, 2, 3].map(() => call(seller, 'POST', '/accounts/bank-details', account)));
+    assert.ok(taps.every((r) => r.status < 300), taps.map((r) => `${r.status} ${r.message}`).join());
+    assert.equal(await Bank.countDocuments({ seller_id: seller }), before + 1);
+    assert.equal(await Bank.countDocuments({ seller_id: seller, is_primary: true }), 1, 'one account gets the payouts');
+
+    const Warehouse = mongoose.models.Warehouse; // the one accountController.js writes
+    const had = await Warehouse.countDocuments({ seller_id: seller });
+    const shed = { address: 'Plot 7, Sitapura, Jaipur', pincode: '302022', contact_person: 'Ravi', contact_number: '9811122233' };
+    await Promise.all([1, 2, 3].map(() => call(seller, 'POST', '/accounts/warehouse', shed)));
+    assert.equal(await Warehouse.countDocuments({ seller_id: seller }), had + 1);
+});

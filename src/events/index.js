@@ -4,11 +4,13 @@ import { bus } from './bus.js';
 import { startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick } from '../services/ads/adsService.js';
+import { recordOutsideAds } from '../services/ads/outsideAds.js';
 import { applyReturnPickup, applyReturnCancelled } from '../services/orders/returns.js';
 import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
 import { storeReview, storeReviewHold } from './reviewEvents.js';
 import { storeRefund } from './refundEvents.js';
+import { noteRefund, noteRefused } from '../services/support/ticketRefunds.js';
 import { storeStaffAction } from './staffEvents.js';
 
 let catalogPublisher = null;
@@ -37,7 +39,8 @@ export function startEvents() {
             [EVENTS.RETURN_REQUESTED]: applyReturnRequest,
             [EVENTS.RETURN_CANCELLED]: applyReturnCancelled, // the buyer keeps it
             [EVENTS.RETURN_PICKUP_UPDATED]: applyReturnPickup, // the driver collecting it
-            [EVENTS.REFUND_UPDATED]: storeRefund,
+            [EVENTS.REFUND_UPDATED]: async (event) => { await storeRefund(event); await noteRefund(event); }, // and into the order's ticket
+            [EVENTS.REFUND_REFUSED]: noteRefused,
         },
     });
 
@@ -55,6 +58,7 @@ export function startEvents() {
         handlers: {
             [EVENTS.AD_IMPRESSIONS]: recordImpressions,
             [EVENTS.AD_CLICKED]: recordClick,
+            [EVENTS.OUTSIDE_AD_SEEN]: recordOutsideAds, // ads of outside companies (Admin ▸ Outside ads)
         },
     });
 
