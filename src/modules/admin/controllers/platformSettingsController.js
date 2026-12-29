@@ -1,9 +1,10 @@
 import {
     feeSettingsView, saveFeeSettings, integrationsView, saveIntegration, clearIntegration, testIntegration, SettingsError,
     businessSettingsView, saveBusinessSettings, appSettingsView, saveAppSettings, savePromoCards, saveOyklaneAds,
-    saveShopOffers, saveBanners, savePages, returnSettingsView, saveReturnSettings, notifySettingsView, saveNotifySettings,
+    saveShopOffers, saveBanners, saveLooks, savePages, returnSettingsView, saveReturnSettings, notifySettingsView, saveNotifySettings,
     controlSettingsView, saveControlSettings,
 } from '../../../services/settings/platformSettings.js';
+import { outsideAdsReport } from '../../../services/ads/outsideAds.js';
 import { mediaKey, sniffType, CONTENT_TYPES } from '@oykloom/events/storage';
 import { media } from '../../../utils/s3Service.js';
 import { reviewSettingsView, saveReviewSettings } from '../../../services/settings/reviewSettings.js';
@@ -80,9 +81,14 @@ export const putControl = async (req, res) => {
     try { return res.json({ success: true, message: 'Saved. Orders follow it within a minute; the app and the website show it within a few minutes.', data: await saveControlSettings(req.body || {}, staffId(req)) }); } catch (err) { return fail(res, err, 'putControl'); }
 };
 
-// Settings ▸ Promo cards: only the super admin (the route checks it).
+// Admin ▸ Outside ads: only the super admin (the route checks it).
 export const putPromos = async (req, res) => {
-    try { return res.json({ success: true, message: 'Promo cards saved. Phones show them within a few minutes.', data: await savePromoCards(req.body?.promos, staffId(req)) }); } catch (err) { return fail(res, err, 'putPromos'); }
+    try { return res.json({ success: true, message: 'Outside ads saved. Phones show them within a few minutes.', data: await savePromoCards(req.body?.promos, staffId(req)) }); } catch (err) { return fail(res, err, 'putPromos'); }
+};
+
+/** ?days=30 → what the outside ads did, and what each company owes. */
+export const getPromoReport = async (req, res) => {
+    try { return res.json({ success: true, data: await outsideAdsReport({ days: req.query.days }) }); } catch (err) { return fail(res, err, 'getPromoReport'); }
 };
 
 // Settings ▸ Oyklane Ads: only the super admin (the route checks it).
@@ -90,12 +96,15 @@ export const putOyklaneAds = async (req, res) => {
     try { return res.json({ success: true, message: 'Oyklane Ads codes saved. The shop and phones use them within a few minutes.', data: await saveOyklaneAds(req.body?.oyklane, staffId(req)) }); } catch (err) { return fail(res, err, 'putOyklaneAds'); }
 };
 
-// Admin ▸ Offers (Oykloom pays the discount), Settings ▸ App ▸ Banners and Settings ▸ Pages.
+// Admin ▸ Offers (Oykloom pays the discount), Settings ▸ App ▸ Banners, Admin ▸ Festival look and Settings ▸ Pages.
 export const putOffers = async (req, res) => {
     try { return res.json({ success: true, message: 'Offers saved. Buyers see them within a few minutes.', data: await saveShopOffers(req.body?.offers, staffId(req)) }); } catch (err) { return fail(res, err, 'putOffers'); }
 };
 export const putBanners = async (req, res) => {
     try { return res.json({ success: true, message: 'Banners saved. Phones show them within a few minutes.', data: await saveBanners(req.body?.banners, staffId(req)) }); } catch (err) { return fail(res, err, 'putBanners'); }
+};
+export const putLooks = async (req, res) => {
+    try { return res.json({ success: true, message: 'Festival looks saved. Phones hear of them the next time the app is opened.', data: await saveLooks(req.body?.looks, staffId(req)) }); } catch (err) { return fail(res, err, 'putLooks'); }
 };
 export const putPages = async (req, res) => {
     try { return res.json({ success: true, message: 'Pages saved. Phones show them within a few minutes.', data: await savePages(req.body?.pages, staffId(req)) }); } catch (err) { return fail(res, err, 'putPages'); }
@@ -113,3 +122,4 @@ const settingsImage = (folder, what) => async (req, res) => {
 };
 export const postPromoImage = settingsImage('promos', 'card');
 export const postBannerImage = settingsImage('banners', 'banner');
+export const postLookImage = settingsImage('looks', 'look');

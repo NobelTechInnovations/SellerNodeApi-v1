@@ -2,6 +2,7 @@ import User from '../../../models/users/user.js';
 import SellerBankDetails from '../../../models/users/sellerBankDetails.js';
 import SellerBusinessDetails from '../../../models/users/sellerBusinessDetails.js';
 import mongoose from 'mongoose';
+import { oneAtATime } from '@oykloom/events';
 import {
   coordsFromBody,
   getSellerZone,
@@ -78,6 +79,8 @@ const warehouseSchema = new mongoose.Schema({
 });
 
 const Warehouse = mongoose.models.Warehouse || mongoose.model('Warehouse', warehouseSchema);
+
+const STILL_SAVING = 'Your last change is still being saved. Try again in a moment.';
 
 // Get seller profile including personal, bank and business details
 export const getSellerProfile = async (req, res) => {
@@ -441,25 +444,27 @@ export const addBankDetails = async (req, res) => {
     const problem = (String(account_holder_name ?? '').trim().length < 2 ? 'Add the account holder’s name.' : null) || accountProblem(account) || ifscProblem(ifsc_code);
     if (problem) return res.status(400).json({ success: false, message: problem });
 
-    // If making this account primary, first set all other accounts to non-primary
-    const existingAccounts = await SellerBankDetails.countDocuments({ seller_id: sellerId, deleted_at: null });
+    const bankDetails = await oneAtATime(mongoose.connection, `seller-service:account:${sellerId}`, async () => {
+      // Sent by a second tap: it is there already.
+      const same = await SellerBankDetails.findOne({ seller_id: sellerId, account_number: account, ifsc_code: cleanId(ifsc_code), deleted_at: null });
+      if (same && (same.is_primary || !is_primary)) return same;
 
-    if (is_primary || existingAccounts === 0) {
-      await SellerBankDetails.updateMany(
-        { seller_id: sellerId },
-        { is_primary: false }
-      );
-    }
+      // If making this account primary, first set all other accounts to non-primary
+      const existingAccounts = await SellerBankDetails.countDocuments({ seller_id: sellerId, deleted_at: null });
+      if (is_primary || existingAccounts === 0) await SellerBankDetails.updateMany({ seller_id: sellerId }, { is_primary: false });
+      if (same) return SellerBankDetails.findOneAndUpdate({ _id: same._id }, { is_primary: true }, { new: true });
 
-    const bankDetails = await SellerBankDetails.create({
-      seller_id: sellerId,
-      bank_name,
-      account_number: account,
-      account_holder_name,
-      branch_name,
-      ifsc_code: cleanId(ifsc_code),
-      is_primary: is_primary || existingAccounts === 0 // Make primary if it's the first account
+      return SellerBankDetails.create({
+        seller_id: sellerId,
+        bank_name,
+        account_number: account,
+        account_holder_name,
+        branch_name,
+        ifsc_code: cleanId(ifsc_code),
+        is_primary: is_primary || existingAccounts === 0 // Make primary if it's the first account
+      });
     });
+    if (!bankDetails) return res.status(409).json({ success: false, message: STILL_SAVING });
 
     return res.status(201).json({
       success: true,
@@ -544,24 +549,26 @@ export const addWarehouseLocation = async (req, res) => {
       is_primary
     } = req.body;
 
-    // If making this warehouse primary, first set all other warehouses to non-primary
-    const existingWarehouses = await Warehouse.countDocuments({ seller_id: sellerId });
-    
-    if (is_primary || existingWarehouses === 0) {
-      await Warehouse.updateMany(
-        { seller_id: sellerId },
-        { is_primary: false }
-      );
-    }
+    const warehouse = await oneAtATime(mongoose.connection, `seller-service:account:${sellerId}`, async () => {
+      // Sent by a second tap: it is there already.
+      const same = await Warehouse.findOne({ seller_id: sellerId, address, pincode, contact_person, contact_number });
+      if (same && (same.is_primary || !is_primary)) return same;
 
-    const warehouse = await Warehouse.create({
-      seller_id: sellerId,
-      address,
-      pincode,
-      contact_person,
-      contact_number,
-      is_primary: is_primary || existingWarehouses === 0 // Make primary if it's the first warehouse
+      // If making this warehouse primary, first set all other warehouses to non-primary
+      const existingWarehouses = await Warehouse.countDocuments({ seller_id: sellerId });
+      if (is_primary || existingWarehouses === 0) await Warehouse.updateMany({ seller_id: sellerId }, { is_primary: false });
+      if (same) return Warehouse.findOneAndUpdate({ _id: same._id }, { is_primary: true }, { new: true });
+
+      return Warehouse.create({
+        seller_id: sellerId,
+        address,
+        pincode,
+        contact_person,
+        contact_number,
+        is_primary: is_primary || existingWarehouses === 0 // Make primary if it's the first warehouse
+      });
     });
+    if (!warehouse) return res.status(409).json({ success: false, message: STILL_SAVING });
 
     return res.status(201).json({
       success: true,

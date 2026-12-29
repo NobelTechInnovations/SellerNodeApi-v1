@@ -23,6 +23,8 @@ import {
     PROMO_PLACES,
     PROMOS_PER_PLACE,
     PROMOS_AT_PLACE,
+    PROMO_AUDIENCES,
+    PROMO_RATES,
     OYKLANE_SPACES,
     BANNER_SLOTS,
     LINK_KINDS,
@@ -33,7 +35,7 @@ import {
     RETURN_REASONS, FAULT_REASONS, RETURN_DEFAULTS, returnSettings, validateReturnSettings,
     notifyCatalogue, notifySettings, validateNotifySettings,
     CONTROL_AREAS, NOTICE_LOOKS, NOTICE_PLACES, APP_SYSTEMS, PAY_WAYS, HOME_SECTIONS, HOME_ROWS, WEB_SECTIONS, CONTROL_LIMITS,
-    controlSettings, settledControl, validateControlSettings, controlChanges, liveBanners, livePromos, liveOffers } from '@oykloom/events';
+    controlSettings, settledControl, validateControlSettings, controlChanges, liveBanners, livePromos, liveOffers, FESTIVE_ICONS, LOOK_FITS, LOOK_LIMITS, comingLooks, lookNow } from '@oykloom/events';
 import { sendWhatsAppOtp, sendSmsOtp } from '@oykloom/events/fast';
 import { testGoogleKey } from '@oykloom/events/places';
 import { testFirebaseKey } from '@oykloom/events/fcm';
@@ -42,6 +44,7 @@ import Category from '../../models/products/category.js';
 import Admin from '../../models/admin/Admin.js';
 import { sendEmail } from '../messaging/email.js';
 import { aiSetup } from '../ai/ai.js';
+import { keepAds, withDone } from '../ads/outsideAdStats.js';
 
 /*
  * Settings ▸ Fees, Settings ▸ Keys, Settings ▸ Business and Settings ▸ App in the admin panel.
@@ -197,6 +200,7 @@ async function latestChanges(limit = 30) {
     return rows.map((r) => ({ id: String(r._id), at: r.at, by: names.get(r.by) || 'Staff', changes: r.changes }));
 }
 
+const lookName = (looks, look) => (look ? { name: looks.find((l) => l.id === look.id).name, starts: look.starts, ends: look.ends } : null);
 /** How the parts of the app and website with a page of their own stand now. */
 async function elsewhere() {
     const doc = await collection().findOne({ _id: 'app' });
@@ -207,6 +211,7 @@ async function elsewhere() {
         banners: count(app.banners, liveBanners(app.banners)),
         promos: count(app.promos, livePromos(app.promos)),
         offers: count(app.offers, liveOffers(app.offers)),
+        looks: { on: lookName(app.looks, lookNow(app.looks)), next: lookName(app.looks, comingLooks(app.looks).find((l) => Date.parse(l.starts) > Date.now())) },
         faqs: app.pages?.faqs?.length || 0,
         oyklane: Boolean(Object.keys(app.oyklane?.units || {}).length),
         payu: (payu && openSettings(payu)?.mode) || 'off',
@@ -287,8 +292,13 @@ export async function appSettingsView() {
         promo_places: PROMO_PLACES,
         promos_per_place: PROMOS_PER_PLACE,
         promos_at_place: PROMOS_AT_PLACE,
+        promo_audiences: PROMO_AUDIENCES,
+        promo_rates: PROMO_RATES,
         oyklane_spaces: OYKLANE_SPACES,
         banner_slots: BANNER_SLOTS,
+        look_icons: FESTIVE_ICONS,
+        look_fits: LOOK_FITS,
+        look_limits: LOOK_LIMITS,
         link_kinds: LINK_KINDS,
         social_keys: SOCIAL_KEYS,
         default_faqs: DEFAULT_FAQS,
@@ -300,36 +310,62 @@ export async function appSettingsView() {
 }
 
 // The parts of the App section staff save from their own pages: the App page keeps the others as stored.
-const OWN_PARTS = ['promos', 'offers', 'banners', 'pages', 'oyklane'];
-const PART_NAMES = { promos: 'Promo cards', offers: 'Offers', banners: 'Banners', pages: 'FAQs and links', oyklane: 'Oyklane Ads codes' };
+const OWN_PARTS = ['promos', 'offers', 'banners', 'looks', 'pages', 'oyklane'];
+const PART_NAMES = { promos: 'Outside ads', offers: 'Offers', banners: 'Banners', looks: 'Festival look', pages: 'FAQs and links', oyklane: 'Oyklane Ads codes' };
 const OBJECT_PARTS = ['pages', 'oyklane']; // the others are lists
+
+/** The App section as stored, with every field there. */
+export const savedApp = async () => mergeAppSettings((await collection().findOne({ _id: 'app' }))?.values || {});
+
+/**
+ * Changes the stored App section: `make(values)` gets what is stored now and answers what to store, or null for nothing.
+ * Several pages, and ads that reach their limit, write to it: when somebody saved in between, it is made again from theirs.
+ */
+export async function changeApp(make, staffId) {
+    for (let i = 0; i < 20; i += 1) {
+        const doc = await collection().findOne({ _id: 'app' });
+        const values = await make(mergeAppSettings(doc?.values || {}), doc?.values || {});
+        if (!values) return null;
+        const version = Math.max(Date.now(), (Number(doc?.version) || 0) + 1);
+        if (await syncer().save('app', values, version, { from: doc?.version ?? null })) {
+            if (staffId !== undefined) await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
+            await publish('app', { values }, version);
+            return values;
+        }
+        await new Promise((r) => setTimeout(r, 10 + Math.random() * 40));
+    }
+    throw new SettingsError(409, 'Somebody else is saving right now. Please try again.');
+}
 
 /**
  * Saves the App section. `input` is the App page (service tabs, category tabs, colours);
- * promo cards and the Oyklane Ads codes (super admin), offers, banners and pages come
+ * outside ads and the Oyklane Ads codes (super admin), offers, banners and pages come
  * from their own pages (`parts`), else the stored ones are kept.
  */
 export async function saveAppSettings(input = {}, staffId = null, parts = {}) {
     const categories = await categoryChoices();
-    const stored = (await collection().findOne({ _id: 'app' }))?.values || {};
-    const body = { ...(input && typeof input === 'object' ? input : {}) };
-    for (const k of OWN_PARTS) body[k] = parts[k] ?? stored[k] ?? (OBJECT_PARTS.includes(k) ? undefined : []);
-    // A banner that opened an offer staff removed opens nothing now.
-    if (parts.offers) {
-        const ids = new Set(parts.offers.map((o) => String(o?.id || '').toLowerCase()));
-        body.banners = (body.banners || []).map((b) => (b?.link?.kind === 'offer' && !ids.has(String(b.link.value || '').toLowerCase()) ? { ...b, link: { kind: 'none', value: '' } } : b));
-    }
-    const { values, errors } = validateAppSettings(body, { categoryIds: new Set(categories.map((c) => c._id)), offerLimits: Boolean(parts.offers) });
-    if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
-    // Offers marked "tell buyers" go out once, when saved while running.
     const now = Date.now();
-    const announce = parts.offers ? values.offers.filter((o) => o.announce && !o.announced_at && o.active
-        && (!o.starts || Date.parse(o.starts) <= now) && (!o.ends || Date.parse(o.ends) > now)) : [];
-    for (const o of announce) o.announced_at = new Date(now).toISOString();
-    const version = Date.now();
-    await syncer().save('app', values, version);
-    await collection().updateOne({ _id: 'app' }, { $set: { updated_by: staffId ? String(staffId) : null } });
-    await publish('app', { values }, version);
+    let announce = [];
+    await changeApp(async (_merged, stored) => {
+        const body = { ...(input && typeof input === 'object' ? input : {}) };
+        for (const k of OWN_PARTS) body[k] = parts[k] ?? stored[k] ?? (OBJECT_PARTS.includes(k) ? undefined : []);
+        // A banner that opened an offer staff removed opens nothing now.
+        if (parts.offers) {
+            const ids = new Set(parts.offers.map((o) => String(o?.id || '').toLowerCase()));
+            body.banners = (body.banners || []).map((b) => (b?.link?.kind === 'offer' && !ids.has(String(b.link.value || '').toLowerCase()) ? { ...b, link: { kind: 'none', value: '' } } : b));
+        }
+        const { values, errors } = validateAppSettings(body, { categoryIds: new Set(categories.map((c) => c._id)), offerLimits: Boolean(parts.offers), adRules: Boolean(parts.promos) });
+        if (Object.keys(errors).length) throw new SettingsError(400, Object.values(errors)[0], errors);
+        if (parts.promos) {
+            values.promos = await withDone(values.promos); // whether one is over is for the counts to say
+            await keepAds(values.promos);
+        }
+        // Offers marked "tell buyers" go out once, when saved while running.
+        announce = parts.offers ? values.offers.filter((o) => o.announce && !o.announced_at && o.active
+            && (!o.starts || Date.parse(o.starts) <= now) && (!o.ends || Date.parse(o.ends) > now)) : [];
+        for (const o of announce) o.announced_at = new Date(now).toISOString();
+        return values;
+    }, staffId);
     await note([`${Object.keys(parts).map((k) => PART_NAMES[k]).join(', ') || 'App tabs, names and colours'} saved`], staffId);
     for (const o of announce) {
         await bus.publish(EVENTS.BUYER_NOTICE, `offer:${o.id}`, {
@@ -347,10 +383,12 @@ export async function saveAppSettings(input = {}, staffId = null, parts = {}) {
 export const saveShopOffers = (offers = [], staffId = null) => saveAppSettings(null, staffId, { offers: Array.isArray(offers) ? offers : [] });
 /** Settings ▸ App ▸ Banners. */
 export const saveBanners = (banners = [], staffId = null) => saveAppSettings(null, staffId, { banners: Array.isArray(banners) ? banners : [] });
+/** Admin ▸ Festival look: icons and start screens of the buyer app, with their dates. */
+export const saveLooks = (looks = [], staffId = null) => saveAppSettings(null, staffId, { looks: Array.isArray(looks) ? looks : [] });
 /** Settings ▸ Pages: FAQs and "Follow us" links. */
 export const savePages = (pages = {}, staffId = null) => saveAppSettings(null, staffId, { pages: pages && typeof pages === 'object' ? pages : {} });
 
-/** Settings ▸ Promo cards (super admin): replaces the cards, keeps the rest of the App section as stored. */
+/** Admin ▸ Outside ads (super admin): replaces the ads, keeps the rest of the App section as stored. */
 export async function savePromoCards(cards = [], staffId = null) {
     return saveAppSettings(null, staffId, { promos: Array.isArray(cards) ? cards : [] });
 }

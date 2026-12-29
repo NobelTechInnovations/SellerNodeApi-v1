@@ -6,7 +6,7 @@ import adminAuth from '../../../middleware/adminAuth.js';
 import { getAiModels, getAiSettings, putAiSettings, testAiSettings } from '../controllers/aiSettingsController.js';
 import {
     getFees, putFees, getKeys, putKeys, deleteKeys, testKeys, getBusiness, putBusiness, getApp, putApp, getReview, putReview,
-    putPromos, postPromoImage, putOyklaneAds, putOffers, putBanners, putPages, postBannerImage,
+    putPromos, getPromoReport, postPromoImage, putOyklaneAds, putOffers, putBanners, putPages, postBannerImage, putLooks, postLookImage,
     getReturns, putReturns, getNotify, putNotify, getControl, putControl,
 } from '../controllers/platformSettingsController.js';
 
@@ -29,10 +29,11 @@ router.put('/business', adminAuth, must('settings'), putBusiness);
 router.get('/app', adminAuth, getApp);
 router.put('/app', adminAuth, must('settings'), putApp);
 
-// Settings ▸ Promo cards (bank and partner cards that slide in the buyer app): the super admin only.
+// Admin ▸ Outside ads (a bank's card, a film, a brand, in the buyer and the restaurant app): changed by the super admin only.
 // They are read with the App section (GET /app, values.promos).
 const picture = guardedUpload(multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } })).single('file');
 const onePicture = (req, res, next) => picture(req, res, (err) => (err ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'The picture is too large (2 MB at most).' : 'Send one picture.' }) : next()));
+router.get('/promos/report', adminAuth, getPromoReport);
 router.put('/promos', adminAuth, must('ads'), putPromos);
 router.post('/promos/image', adminAuth, must('ads'), onePicture, postPromoImage);
 
@@ -44,6 +45,9 @@ router.put('/offers', adminAuth, must('settings'), putOffers);
 // Settings ▸ App ▸ Banners (home, categories and offers pages) and their pictures.
 router.put('/banners', adminAuth, must('settings'), putBanners);
 router.post('/banners/image', adminAuth, must('settings'), onePicture, postBannerImage);
+// Admin ▸ Festival look (the buyer app's icon and start screen from day to day) and its pictures.
+router.put('/looks', adminAuth, must('settings'), putLooks);
+router.post('/looks/image', adminAuth, must('settings'), onePicture, postLookImage);
 // Settings ▸ Pages: the app's FAQs and "Follow us" links.
 router.put('/pages', adminAuth, must('settings'), putPages);
 
