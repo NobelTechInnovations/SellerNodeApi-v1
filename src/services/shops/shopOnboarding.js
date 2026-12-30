@@ -21,6 +21,12 @@ import { AT_ONCE, addOffers, everydayItems, ShopError } from './sharedCatalog.js
  */
 const ID_TYPES = { gstin: 'GSTIN', gst_enrolment: 'GST enrolment', pan: 'PAN' };
 
+/** Shops staff signed up before the mark existed get it (each start; nothing to do after the first). */
+export async function markSmallShops() {
+    const r = await SellerBusinessDetails.updateMany({ 'documents.onboarded_at': { $exists: true }, small_shop: { $ne: true } }, { $set: { small_shop: true } });
+    return r.modifiedCount;
+}
+
 export async function onboardShop(body = {}, admin = null) {
     const phone = String(body.phone || '').replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(phone)) throw new ShopError('Enter the shopkeeper’s 10-digit mobile number', 400, 'phone');
@@ -64,6 +70,7 @@ export async function onboardShop(body = {}, admin = null) {
             currency: 'INR',
             language: 'en',
             status: 'approved',
+            small_shop: true,
             documents: { onboarded_by: admin ? { id: String(admin._id), name: admin.name || admin.email || null } : null, onboarded_at: new Date() },
         });
         const zone = await upsertSellerZone(String(user._id), { coordinates: [lng, lat], radiusKm: body.radius_km, isActive: true, status: 'active' });

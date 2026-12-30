@@ -4,6 +4,7 @@ import {
   getPaymentSummary,
   getPaymentDetails,
   getSinglePaymentDetails,
+  getQuickSales,
   calculateSellerPayments,
   processSellerPayment,
   generateInitialPaymentHistory
@@ -33,5 +34,8 @@ router.get('/details', getPaymentDetails);
 
 // One payout with its order lines
 router.get('/details/:paymentId', getSinglePaymentDetails);
+
+// Quick Orders the shop packed: money on its way, and each sale
+router.get('/quick', getQuickSales);
 
 export default router;

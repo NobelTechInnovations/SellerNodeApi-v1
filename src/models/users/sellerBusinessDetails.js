@@ -27,6 +27,9 @@ const sellerBusinessDetailsSchema = new mongoose.Schema({
   // address, area or pincode (looked up, so roughly right)
   location_source: { type: String, default: null },
 
+  // Signed up by staff in Admin ▸ Shops ▸ Onboard a shop. Only these get Quick Orders.
+  small_shop: { type: Boolean },
+
   documents: { type: mongoose.Schema.Types.Mixed }, // Accepts any JSON-like object
   status: { type: String, default: 'in-review' }
 }, {

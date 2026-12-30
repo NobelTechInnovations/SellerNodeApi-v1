@@ -18,6 +18,8 @@ const adCampaignSchema = new Schema({
   placements: { type: [String], enum: ['search', 'category'], default: ['search', 'category'] },
   keywords: { type: [String], default: [] },       // optional extra search terms, lower-case
   cpc_bid: { type: Number, required: true, min: 0 },  // ₹ the seller pays at most per click
+  // It bids by itself: the seller names only the budget, and cpc_bid follows the other ads (refreshAds, every few minutes).
+  auto_bid: { type: Boolean, default: false },
   daily_budget: { type: Number, required: true, min: 0 }, // ₹ per day (Indian time)
   status: { type: String, enum: ['active', 'paused', 'ended'], default: 'active', index: true },
   start_date: { type: Date, default: Date.now },
@@ -25,10 +27,11 @@ const adCampaignSchema = new Schema({
   // 'YYYY-MM-DD' (Indian time) of the day the daily budget ran out. Buyer-side
   // serving skips the campaign for the rest of that day.
   budget_exhausted_on: { type: String, default: null },
-  // Ad quality from past click rate vs the marketplace average (0.7–1.3,
-  // 1 = new or average). Kept fresh by refreshQualityScores(); the auction
-  // ranks ads by bid × quality.
+  // How well the ad does against the usual (1), from clicks and orders; how unsure that still is; and whether buyers
+  // don't know this seller's ads yet. Kept fresh by refreshAds(); used by the auction (@oykloom/events/ad-auction).
   quality_score: { type: Number, default: 1 },
+  quality_spread: { type: Number, default: 0.6 },
+  is_new: { type: Boolean, default: true },
   ended_at: { type: Date, default: null },
 }, { timestamps: true });
 

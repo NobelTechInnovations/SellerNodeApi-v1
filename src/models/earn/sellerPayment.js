@@ -56,6 +56,7 @@ const sellerPaymentSchema = new Schema({
     order_id: { type: Schema.Types.ObjectId, ref: 'Order' },
     product_id: { type: Schema.Types.ObjectId, ref: 'Product' },
     order_product_id: { type: Schema.Types.ObjectId, ref: 'OrderProduct' },
+    quick_order: { type: String }, // OYQ-…: a Quick Order the shop packed (no order of its own here)
     amount: { type: Number, default: 0 },
     fees: { type: Schema.Types.Mixed, default: null }, // this line's commission, platform, delivery and GST
     net: { type: Number, default: null },

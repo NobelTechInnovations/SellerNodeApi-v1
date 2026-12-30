@@ -1,7 +1,7 @@
 import { supportHandlers } from '../services/support/supportChat.js';
 import { TOPICS, EVENTS } from '@oykloom/events';
 import { bus } from './bus.js';
-import { startCatalogPublisher } from './catalogPublisher.js';
+import { askForCatalog, startCatalogPublisher } from './catalogPublisher.js';
 import { createSellerOrder, applyDeliveryEvent, storeBehaviorEvent, forgetBehaviorEvents, applyBuyerCancel, applyReturnRequest } from './orderEvents.js';
 import { recordImpressions, recordClick } from '../services/ads/adsService.js';
 import { recordOutsideAds } from '../services/ads/outsideAds.js';
@@ -9,6 +9,7 @@ import { applyReturnPickup, applyReturnCancelled } from '../services/orders/retu
 import { storeBuyerAccount } from './customerEvents.js';
 import { storeComplaint, storeComplaintMessage } from './complaintEvents.js';
 import { storeReview, storeReviewHold } from './reviewEvents.js';
+import { storeQuickSale } from './quickEvents.js';
 import { storeRefund } from './refundEvents.js';
 import { noteRefund, noteRefused } from '../services/support/ticketRefunds.js';
 import { storeStaffAction } from './staffEvents.js';
@@ -86,6 +87,9 @@ export function startEvents() {
             [EVENTS.REVIEW_HOLD_CHANGED]: storeReviewHold,
         },
     });
+
+    // Quick Order: it asks for the catalog once, and tells what small shops sold (their payouts are made here).
+    bus.subscribe({ group: 'quick', topics: [TOPICS.QUICK], handlers: { [EVENTS.CATALOG_WANTED]: askForCatalog, [EVENTS.QUICK_SALE]: storeQuickSale } });
 
     // What staff changed, in every service → Admin ▸ Staff ▸ What staff did.
     bus.subscribe({ group: 'staff', topics: [TOPICS.STAFF], handlers: { [EVENTS.STAFF_ACTED]: storeStaffAction } });

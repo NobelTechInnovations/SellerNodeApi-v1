@@ -24,9 +24,10 @@ import { startPartnerWebhooks } from './src/modules/partner/webhooks.js';
 import { startListingReview } from './src/services/catalog/listingReview.js';
 import { startLetterSizes } from './src/services/catalog/letterSizes.js';
 import { startSellerReview } from './src/services/sellers/sellerReview.js';
+import { markSmallShops } from './src/services/shops/shopOnboarding.js';
 import { startSettings } from './src/services/settings/platformSettings.js';
 import { startStaffNews } from './src/services/admin/staffNews.js';
-import { startAdsQualityJob } from './src/services/ads/adsService.js';
+import { startAdsJob } from './src/services/ads/adsService.js';
 
 const SERVICE = 'seller-service';
 const app = express();
@@ -60,8 +61,11 @@ const timers = [
     startPartnerWebhooks(), // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
     startSellerReview(), // new sellers are checked and approved automatically (SELLER_REVIEW=off to stop)
     startListingReview(), // listings in review are checked automatically (LISTING_REVIEW=off to stop)
-    startAdsQualityJob(), // ad quality for the auction of the sponsored places
+    startAdsJob(), // what the auction knows about each ad, and the bids of those that bid by themselves
 ];
+const markShops = () => markSmallShops().then((n) => { if (n) console.log(`[shops] ${n} marked as small shops`); }).catch((err) => console.warn(`[shops] small shops not marked: ${err.message}`));
+if (mongoose.connection.readyState === 1) markShops();
+else mongoose.connection.once('connected', markShops);
 startLetterSizes(); // 3XL and 4XL on size tags that have XL (CATALOG_LETTER_SIZES=off to stop)
 
 app.use('/v1/admin', adminModule);

@@ -2,7 +2,8 @@ import Order from '../../../models/orders/order.js';
 import OrderProduct from '../../../models/orders/orderProduct.js';
 import SellerPayment from '../../../models/earn/sellerPayment.js';
 import SellerPaymentSummary from '../../../models/earn/sellerPaymentSummary.js';
-import { calculatePayout, payoutHold } from '../../../services/payouts/payoutService.js';
+import QuickSale from '../../../models/earn/quickSale.js';
+import { calculatePayout, payoutHold, quickDueAt } from '../../../services/payouts/payoutService.js';
 import { adsPaymentSummary } from '../../../services/ads/adsService.js';
 import mongoose from 'mongoose';
 
@@ -246,8 +247,8 @@ export const getSinglePaymentDetails = async (req, res) => {
       const it = item.get(String(l.order_product_id));
       return {
         order_id: l.order_id || null,
-        order_number: orderNumber.get(String(l.order_id)) || null,
-        product_name: it?.product_instance?.name || 'Product',
+        order_number: l.quick_order || orderNumber.get(String(l.order_id)) || null,
+        product_name: l.quick_order ? 'Quick Order' : it?.product_instance?.name || 'Product',
         qty: it?.qty || it?.product_instance?.qty || null,
         sku: it?.product_instance?.sku || it?.sku || null,
         amount: money(l.amount),
@@ -288,6 +289,40 @@ export const getSinglePaymentDetails = async (req, res) => {
   } catch (error) {
     console.error('Error in getSinglePaymentDetails:', error);
     return res.status(500).json({ success: false, message: 'Could not load this payout', error: error.message });
+  }
+};
+
+/**
+ * GET /v1/seller/payment/quick
+ * What the shop sold through Quick Order: money on its way (from the moment the buyer paid until it is in a payout), and
+ * the last 50 sales with when each is due and the payout it is in.
+ */
+export const getQuickSales = async (req, res) => {
+  try {
+    const sellerId = sellerObjectId(req);
+    const waiting = { seller_id: sellerId, payment_id: null, state: { $in: ['paid', 'delivered'] } };
+    const [rows, [coming]] = await Promise.all([
+      QuickSale.find({ seller_id: sellerId }).sort({ paid_at: -1 }).limit(50).lean(),
+      QuickSale.aggregate([{ $match: waiting }, { $group: { _id: null, net: { $sum: '$net' }, count: { $sum: 1 } } }]),
+    ]);
+    const payouts = new Map((await SellerPayment.find({ _id: { $in: rows.map((r) => r.payment_id).filter(Boolean) } }).select('payout_status payment_date').lean()).map((p) => [String(p._id), p]));
+    return res.status(200).json({
+      success: true,
+      data: {
+        coming: { net: Math.round(money(coming?.net) * 100) / 100, count: coming?.count || 0 },
+        sales: rows.map((s) => {
+          const p = payouts.get(String(s.payment_id));
+          return {
+            order_number: s.order_number, state: s.state, amount: money(s.amount), commission: money(s.commission), gst: money(s.gst), net: money(s.net), back: money(s.back),
+            ticket_open: Boolean(s.ticket_open), paid_at: s.paid_at, delivered_at: s.delivered_at, due_at: quickDueAt(s),
+            payout: p ? { id: p._id, status: p.payout_status, date: p.payment_date } : null,
+          };
+        }),
+      },
+    });
+  } catch (error) {
+    console.error('getQuickSales:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not load your Quick Order sales' });
   }
 };
 

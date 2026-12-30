@@ -23,6 +23,7 @@ import { bus, toEJSON } from './bus.js';
 const OFFSET_ID = 'catalog-cdc';
 const TOGETHER = 200;  // so many changes go into one write
 const GATHER_MS = 250; // and gathering ends after this; a quiet stream says so after a second at most
+const RENEW_MS = Number(process.env.CATALOG_LEASE_RENEW_MS) || 5000;
 const RESUME_LOST_CODES = new Set([260, 280, 286]); // InvalidResumeToken, ChangeStreamFatalError, ChangeStreamHistoryLost
 
 function toPublic(collection, doc) {
@@ -41,10 +42,10 @@ async function publishChanges(changes) {
     })));
 }
 
-/** Publishes every catalog document. Returns the number published. */
-export async function publishSnapshot(db, { onProgress } = {}) {
+/** Publishes every catalog document (only: of these collections). Returns the number published. */
+export async function publishSnapshot(db, { onProgress, only = CATALOG_COLLECTIONS } = {}) {
     let count = 0;
-    for (const collection of CATALOG_COLLECTIONS) {
+    for (const collection of CATALOG_COLLECTIONS.filter((c) => only.includes(c))) {
         let changes = [];
         const send = async () => { await publishChanges(changes); count += changes.length; changes = []; };
         for await (const doc of db.collection(collection).find({})) {
@@ -54,6 +55,17 @@ export async function publishSnapshot(db, { onProgress } = {}) {
         await send();
     }
     return count;
+}
+
+/**
+ * catalog.wanted: a service that is new to the catalog (quick-service) asks once for the collections it needs. Noted here;
+ * the instance that publishes stops its stream for a moment, sends them, and goes on from where it was. So a change made
+ * meanwhile always comes after the older copy.
+ */
+export async function askForCatalog(event) {
+    const { collections } = event.data || {};
+    const wanted = Array.isArray(collections) ? CATALOG_COLLECTIONS.filter((c) => collections.includes(c)) : [];
+    if (wanted.length) await mongoose.connection.db.collection('cdc_offsets').updateOne({ _id: OFFSET_ID }, { $addToSet: { wanted: { $each: wanted } } });
 }
 
 export function startCatalogPublisher({ logger = console } = {}) {
@@ -94,6 +106,12 @@ export function startCatalogPublisher({ logger = console } = {}) {
             offset = await offsets.findOne({ _id: OFFSET_ID });
         }
 
+        if (offset.wanted?.length) {
+            const n = await publishSnapshot(db, { only: offset.wanted });
+            await offsets.updateOne({ _id: OFFSET_ID }, { $pull: { wanted: { $in: offset.wanted } } });
+            logger.log(`[catalog-cdc] ${n} documents sent again (${offset.wanted.join(', ')})`);
+        }
+
         const options = { fullDocument: 'updateLookup' };
         if (offset.token) options.resumeAfter = offset.token;
         else if (offset.start_at) options.startAtOperationTime = offset.start_at;
@@ -104,15 +122,19 @@ export function startCatalogPublisher({ logger = console } = {}) {
         state.mode = 'streaming';
         logger.log('[catalog-cdc] streaming catalog changes');
 
+        let asked = false; // closed on purpose: a new reader of the catalog gets what it asked for
         // Keep the lease while streaming; if another instance took it, stop.
         renewTimer = setInterval(async () => {
             try {
                 if (!(await lease.acquire())) {
                     logger.warn('[catalog-cdc] lost leadership, stopping stream');
                     await stream?.close();
+                } else if ((await offsets.findOne({ _id: OFFSET_ID }, { projection: { wanted: 1 } }))?.wanted?.length) {
+                    asked = true;
+                    await stream?.close();
                 }
             } catch { /* transient — next tick retries */ }
-        }, 5000);
+        }, RENEW_MS);
         renewTimer.unref?.();
 
         try {
@@ -131,6 +153,8 @@ export function startCatalogPublisher({ logger = console } = {}) {
                 state.published += changes.length;
                 state.lastChangeAt = new Date().toISOString();
             }
+        } catch (err) {
+            if (!asked) throw err;
         } finally {
             clearInterval(renewTimer);
         }

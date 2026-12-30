@@ -10,16 +10,17 @@ import ProductSellerSKU from '../../../models/products/productSellerSku.js';
 import Category from '../../../models/products/category.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import {
-    ADS_LIMITS, istDate, round2, dayRange, spentOn, effectiveStatus,
+    adsLimits, istDate, round2, dayRange, spentOn, effectiveStatus, bidFor, ladder, newQuality, oddsOf, rivalsOf, standingOf, usualBid,
     statsRows, sumBy, withRates, dailySeries, attributedOrders, unbilledClicks,
 } from '../../../services/ads/adsService.js';
 
 /*
  * Sponsored listings, seller panel (/v1/seller/ads). A campaign promotes some
  * of the seller's own products at the top of matching search results and
- * category pages on the buyer website; the seller pays per click, never more
- * than the CPC bid and never past the daily budget. Every handler scopes by
- * req.user._id.
+ * category pages on the buyer website. A click has no fixed price: it costs what
+ * the auction asks (@oykloom/events/ad-auction), never more than the seller's
+ * bid and never past the daily budget; with auto_bid the campaign bids by itself.
+ * Every handler scopes by req.user._id.
  */
 
 const RANGES = [7, 30, 90];
@@ -94,6 +95,7 @@ async function productCards(ids) {
 
 /** Checks and normalises a campaign body. partial: only the fields sent. */
 async function readCampaign(body, sellerId, { partial = false, current = null } = {}) {
+    const limits = adsLimits();
     const has = (k) => body[k] !== undefined;
     const out = {};
 
@@ -107,7 +109,7 @@ async function readCampaign(body, sellerId, { partial = false, current = null } 
     if (!partial || has('product_ids')) {
         const ids = Array.isArray(body.product_ids) ? [...new Set(body.product_ids.map((x) => String(x).trim()).filter(Boolean))] : [];
         if (!ids.length) throw new InputError('Pick at least one product to promote');
-        if (ids.length > ADS_LIMITS.maxProducts) throw new InputError(`A campaign can promote up to ${ADS_LIMITS.maxProducts} products`);
+        if (ids.length > limits.maxProducts) throw new InputError(`A campaign can promote up to ${limits.maxProducts} products`);
         const owned = await ProductSellerSKU.find({ seller_id: sellerId, product_id: { $in: ids } }, { product_id: 1 }).lean();
         const ownedIds = new Set(owned.map((o) => o.product_id));
         if (ids.some((id) => !ownedIds.has(id))) throw new InputError('You can only promote your own products');
@@ -125,28 +127,30 @@ async function readCampaign(body, sellerId, { partial = false, current = null } 
     if (!partial || has('keywords')) {
         const raw = Array.isArray(body.keywords) ? body.keywords : String(body.keywords || '').split(',');
         const words = [...new Set(raw.map((k) => String(k).trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean))];
-        if (words.length > ADS_LIMITS.maxKeywords) throw new InputError(`Use up to ${ADS_LIMITS.maxKeywords} keywords`);
+        if (words.length > limits.maxKeywords) throw new InputError(`Use up to ${limits.maxKeywords} keywords`);
         const bad = words.find((k) => k.length < 2 || k.length > 40);
         if (bad) throw new InputError(`Keywords must be 2 to 40 characters ("${bad.slice(0, 40)}")`);
         out.keywords = words;
     }
 
+    // A price of one's own takes the bidding back.
+    const auto = has('auto_bid') ? body.auto_bid === true : has('cpc_bid') ? false : Boolean(current?.auto_bid);
+    if (!partial || has('auto_bid') || auto !== Boolean(current?.auto_bid)) out.auto_bid = auto;
     const cpc = has('cpc_bid') || !partial ? round2(body.cpc_bid) : current?.cpc_bid;
-    if (!partial || has('cpc_bid')) {
-        if (!(cpc >= ADS_LIMITS.minCpc && cpc <= ADS_LIMITS.maxCpc)) {
-            throw new InputError(`Cost per click must be between ₹${ADS_LIMITS.minCpc} and ₹${ADS_LIMITS.maxCpc}`);
-        }
+    if (!auto && (!partial || has('cpc_bid') || out.auto_bid === false)) {
+        if (!(cpc >= limits.minCpc && cpc <= limits.maxCpc)) throw new InputError(`Cost per click must be between ₹${limits.minCpc} and ₹${limits.maxCpc}`);
         out.cpc_bid = cpc;
     }
 
-    if (!partial || has('daily_budget') || has('cpc_bid')) {
+    if (!partial || has('daily_budget') || has('cpc_bid') || out.auto_bid !== undefined) {
         const budget = has('daily_budget') || !partial ? round2(body.daily_budget) : current?.daily_budget;
-        if (!(budget >= ADS_LIMITS.minDailyBudget && budget <= ADS_LIMITS.maxDailyBudget)) {
-            throw new InputError(`Daily budget must be between ₹${ADS_LIMITS.minDailyBudget} and ₹${ADS_LIMITS.maxDailyBudget.toLocaleString('en-IN')}`);
+        if (!(budget >= limits.minDailyBudget && budget <= limits.maxDailyBudget)) {
+            throw new InputError(`Daily budget must be between ₹${limits.minDailyBudget} and ₹${limits.maxDailyBudget.toLocaleString('en-IN')}`);
         }
-        if (budget < cpc) throw new InputError('The daily budget must be at least one click (the cost per click)');
+        if (!auto && budget < cpc) throw new InputError('The daily budget must be at least one click (the cost per click)');
         if (!partial || has('daily_budget')) out.daily_budget = budget;
     }
+    if (auto) out.cpc_bid = await bidFor({ _id: current?._id, seller_id: sellerId, product_ids: out.product_ids || current.product_ids, daily_budget: out.daily_budget || current.daily_budget });
 
     if (!partial || has('start_date') || has('end_date')) {
         const when = (v) => {
@@ -175,6 +179,7 @@ const campaignRow = (c, extra = {}) => ({
     placements: c.placements,
     keywords: c.keywords,
     cpc_bid: c.cpc_bid,
+    auto_bid: Boolean(c.auto_bid),
     daily_budget: c.daily_budget,
     start_date: c.start_date,
     end_date: c.end_date,
@@ -245,7 +250,7 @@ export const getAdsOverview = async (req, res) => {
                 });
             }),
             unbilled: round2(unbilled.reduce((t, c) => t + c.charge, 0)),
-            limits: ADS_LIMITS,
+            limits: adsLimits(),
         });
     } catch (err) {
         return fail(res, err, 'load your ads');
@@ -263,11 +268,12 @@ export const getCampaign = async (req, res) => {
         const range = dayRange(days);
         const sellerId = sellerOf(req);
 
-        const [rows, attribution, cards, spendToday] = await Promise.all([
+        const [rows, attribution, cards, spendToday, standing] = await Promise.all([
             statsRows(sellerId, range.fromKey, range.toKey, { campaign_id: c._id }),
             attributedOrders(sellerId, { from: range.from, to: range.to, campaignId: c._id }),
             productCards(c.product_ids),
             spentOn(c._id),
+            standingOf(c),
         ]);
         const byProduct = sumBy(rows, (r) => r.product_id);
         const all = sumBy(rows, () => 'all').get('all');
@@ -279,12 +285,13 @@ export const getCampaign = async (req, res) => {
                 budget_left_today: Math.max(0, round2(c.daily_budget - spendToday)),
                 stats: withRates({ ...all, ...attribution.byCampaign.get(String(c._id)) }),
             }),
+            standing,
             series: dailySeries(rows, range.list),
             products: c.product_ids.map((pid) => ({
                 ...cards.get(pid),
                 stats: withRates({ ...byProduct.get(pid), ...attribution.byProduct.get(`${c._id}:${pid}`) }),
             })),
-            limits: ADS_LIMITS,
+            limits: adsLimits(),
         });
     } catch (err) {
         return fail(res, err, 'load the campaign');
@@ -297,7 +304,8 @@ export const createCampaign = async (req, res) => {
     try {
         const sellerId = sellerOf(req);
         const data = await readCampaign(req.body || {}, sellerId);
-        const c = await AdCampaign.create({ ...data, seller_id: sellerId, status: 'active' });
+        const { quality_score, quality_spread, is_new } = await newQuality(sellerId);
+        const c = await AdCampaign.create({ ...data, seller_id: sellerId, status: 'active', quality_score, quality_spread, is_new });
         return sendSuccess(res, 'Campaign created. Your products start showing as Sponsored within about a minute.', campaignRow(c.toObject()), 201);
     } catch (err) {
         return fail(res, err, 'create the campaign');
@@ -361,55 +369,25 @@ export const setCampaignStatus = async (req, res) => {
 // ───────────────────────────── bid suggestion
 
 /**
- * GET /ads/suggest-cpc?product_ids=a,b — what other sellers bid on running
- * campaigns in the same categories (or anywhere, if none), so the seller has
- * a real reference point. Falls back to a starting value when nobody is
- * advertising yet.
+ * GET /ads/suggest-cpc?product_ids=a,b — what others bid on running campaigns
+ * in the same categories (or anywhere, if none), and how often an ad of this
+ * seller would be shown at a few prices (odds) or when it bids by itself
+ * (auto), so the seller has a real reference point.
  */
 export const suggestCpc = async (req, res) => {
     try {
         const sellerId = sellerOf(req);
-        const ids = String(req.query.product_ids || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, ADS_LIMITS.maxProducts);
-        const own = ids.length
-            ? await Product.find({ product_id: { $in: ids } }, { category_id: 1 }).lean()
-            : [];
-        const categoryIds = [...new Set(own.map((p) => String(p.category_id || '')).filter((x) => mongoose.isValidObjectId(x)))];
-
-        const now = new Date();
-        const running = (await AdCampaign.find(
-            { seller_id: { $ne: sellerId }, status: 'active', start_date: { $lte: now }, $or: [{ end_date: null }, { end_date: { $gt: now } }] },
-            { product_ids: 1, cpc_bid: 1 },
-        ).lean());
-
-        let basis = 'default';
-        let bids = [];
-        if (running.length && categoryIds.length) {
-            const inCategory = await Product.find(
-                { product_id: { $in: running.flatMap((c) => c.product_ids) }, category_id: { $in: categoryIds } },
-                { product_id: 1 },
-            ).lean();
-            const set = new Set(inCategory.map((p) => p.product_id));
-            bids = running.filter((c) => c.product_ids.some((p) => set.has(p))).map((c) => c.cpc_bid);
-            if (bids.length) basis = 'category';
-        }
-        if (!bids.length && running.length) {
-            bids = running.map((c) => c.cpc_bid);
-            basis = 'marketplace';
-        }
-
-        const clamp = (n) => Math.min(ADS_LIMITS.maxCpc, Math.max(ADS_LIMITS.minCpc, n));
-        bids.sort((a, b) => a - b);
-        const median = bids.length ? bids[Math.floor(bids.length / 2)] : null;
+        const limits = adsLimits();
+        const ids = String(req.query.product_ids || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, limits.maxProducts);
+        const [{ basis, categoryIds, campaigns }, quality] = await Promise.all([rivalsOf(sellerId, ids), newQuality(sellerId)]);
+        const bids = campaigns.filter((c) => !c.auto_bid).map((c) => c.cpc_bid).sort((a, b) => a - b);
+        const suggested = Math.min(limits.maxCpc, Math.ceil(usualBid(campaigns) * 2) / 2);
+        const odds = oddsOf(sellerId, quality, campaigns, ladder(suggested));
         const categories = categoryIds.length ? await Category.find({ _id: { $in: categoryIds } }, { name: 1 }).lean() : [];
-
+        // The bids themselves only among several, so that nobody reads one competitor's price.
         return sendSuccess(res, 'Suggested cost per click', {
-            basis,
-            suggested: median === null ? 5 : clamp(Math.ceil(median)),
-            low: bids.length ? bids[0] : null,
-            high: bids.length ? bids[bids.length - 1] : null,
-            competing_campaigns: bids.length,
-            categories: categories.map((c) => c.name),
-            limits: ADS_LIMITS,
+            basis, suggested, low: bids.length >= 3 ? bids[0] : null, high: bids.length >= 3 ? bids.at(-1) : null, competing_campaigns: campaigns.length,
+            categories: categories.map((c) => c.name), odds, auto: { per_click: odds[0].pays ?? odds[0].price }, is_new: quality.is_new, limits,
         });
     } catch (err) {
         return fail(res, err, 'suggest a bid');

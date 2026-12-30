@@ -9,8 +9,8 @@ import mongoose from 'mongoose';
 import { countQueries, watched } from './helpers/queries.mjs';
 
 const { MongoMemoryReplSet } = createRequire(new URL('../../../../tests/e2e/package.json', import.meta.url))('mongodb-memory-server');
-Object.assign(process.env, { NODE_ENV: 'test', EVENTS_ENABLED: 'false' });
-const { startCatalogPublisher } = await import('../events/catalogPublisher.js');
+Object.assign(process.env, { NODE_ENV: 'test', EVENTS_ENABLED: 'false', CATALOG_LEASE_RENEW_MS: '500' });
+const { askForCatalog, startCatalogPublisher } = await import('../events/catalogPublisher.js');
 
 let replSet; let publisher;
 const quiet = { log() {}, warn: console.warn };
@@ -66,4 +66,23 @@ test('after a stop it goes on where it was: nothing twice, nothing missing', asy
     await start();
     await until('the five are out', async () => (await sent()).length >= before + 5);
     assert.deepEqual((await sent()).slice(before).map((e) => e.data.doc.product_id).sort(), products(5, 'later').map((p) => p.product_id));
+});
+
+test('a service that is new to the catalogue asks for it: what it named goes out again, and what changes meanwhile comes after it', async () => {
+    await coll('shopoffers').insertOne({ product_id: 'first-0', price: 10 });
+    await coll('admins').insertOne({ email: 'x@oykloom.com' });
+    await until('the offer is out', async () => (await sent()).some((e) => e.data.collection === 'shopoffers'));
+    const before = (await sent()).length;
+    await Promise.all([1, 2].map(() => askForCatalog({ data: { by: 'quick-service', collections: ['shopoffers', 'sellerbusinessdetails', 'admins'] } })));
+    const since = async () => (await sent()).slice(before);
+    await until('both are out again', async () => (await since()).length >= 2);
+    await until('it listens again', () => publisher.status().mode === 'streaming');
+    await coll('shopoffers').updateOne({ product_id: 'first-0' }, { $set: { price: 12 } });
+    await until('the new price is out', async () => (await since()).some((e) => Number(e.data.doc.price?.$numberInt) === 12));
+    const events = await since();
+    assert.deepEqual(events.map((e) => e.data.collection).sort(), ['sellerbusinessdetails', 'shopoffers', 'shopoffers'], 'once, and nothing that isn’t catalogue');
+    assert.equal(events.at(-1).data.doc.price.$numberInt, '12');
+    for (const collections of [[], ['admins'], 'products', undefined]) await askForCatalog({ data: { collections } });
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal((await since()).length, 3);
 });

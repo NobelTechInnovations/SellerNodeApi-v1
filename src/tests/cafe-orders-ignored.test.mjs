@@ -1,5 +1,5 @@
 /**
- * Café orders (OYF-…) belong to cafe-service; their driver events share the orders topic, and the
+ * Café orders (OYF-…) belong to cafe-service and Quick Orders (OYQ-…) to quick-service; their driver events share the orders topic, and the
  * seller DB must never act on them, even if a seller order happened to carry the same number.
  * Run: cd services/seller-service && MONGOMS_VERSION=7.0.14 node --test src/tests/cafe-orders-ignored.test.mjs
  */
@@ -23,12 +23,12 @@ before(async () => {
 });
 after(async () => { await mongoose.disconnect(); await mongod?.stop(); });
 
-test('driver events for café order numbers leave seller orders alone', async () => {
-    await Order.collection.insertOne({ order_number: 'OYF-250001', seller_id: new mongoose.Types.ObjectId(), status: 'ready_to_ship', final_amount: 100 });
+for (const number of ['OYF-250001', 'OYQ-250001']) test(`driver events for ${number} leave seller orders alone`, async () => {
+    await Order.collection.insertOne({ order_number: number, seller_id: new mongoose.Types.ObjectId(), status: 'ready_to_ship', final_amount: 100 });
     for (const type of [EVENTS.DELIVERY_JOB_CREATED, EVENTS.DELIVERY_ASSIGNED, EVENTS.DELIVERY_PICKED_UP, EVENTS.DELIVERY_DELIVERED, EVENTS.DELIVERY_FAILED]) {
-        await applyDeliveryEvent({ type, data: { order_number: 'OYF-250001', job_id: 'j1', store_otp: '111111', driver: { id: 'd1', name: 'Ravi' }, reason: 'customer_refused' } });
+        await applyDeliveryEvent({ type, data: { order_number: number, job_id: 'j1', store_otp: '111111', driver: { id: 'd1', name: 'Ravi' }, reason: 'customer_refused' } });
     }
-    const o = await Order.findOne({ order_number: 'OYF-250001' }).lean();
+    const o = await Order.findOne({ order_number: number }).lean();
     assert.equal(o.status, 'ready_to_ship');
     assert.equal(o.extra, undefined);
 });

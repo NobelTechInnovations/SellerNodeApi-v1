@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
-import { gstOn, startTimer } from '@oykloom/events';
+import { getPolicy, gstOn, startTimer } from '@oykloom/events';
+import { autoBid, belief, chances, combine, dayShare, NEW_UNTIL, PRODUCT_ORDERS, PRODUCT_TAPS, productBid, typicalPrice } from '@oykloom/events/ad-auction';
 import { sellerGstPlace } from '../orders/orderRules.js';
 import AdCampaign from '../../models/ads/adCampaign.js';
+import Product from '../../models/products/product.js';
 import AdDailyStat from '../../models/ads/adDailyStat.js';
 import AdClick from '../../models/ads/adClick.js';
 import Order from '../../models/orders/order.js';
@@ -16,14 +18,15 @@ import OrderProduct from '../../models/orders/orderProduct.js';
  */
 
 export const ADS_LIMITS = Object.freeze({
-    minCpc: 2,               // ₹ per click
-    maxCpc: 100,
-    minDailyBudget: 50,      // ₹ per day
-    maxDailyBudget: 100000,
+    maxCpc: 100,             // ₹ per click
+    maxDailyBudget: 100000,  // ₹ per day
     maxProducts: 50,
     maxKeywords: 20,
     attributionDays: 7,      // an order within 7 days of a click on the same product counts for the ad
 });
+
+/** With where bidding for a click starts and the smallest daily budget, which staff set (Admin ▸ Settings ▸ Fees). */
+export const adsLimits = () => ({ ...ADS_LIMITS, ...getPolicy().shopAds });
 
 const DAY = 24 * 60 * 60 * 1000;
 const IST = 330 * 60 * 1000;
@@ -182,42 +185,153 @@ export async function recordClick(event) {
     }
 }
 
-// ───────────────────────────── ad quality (used by the auction)
+// ───────────────────────────── what the auction knows about a campaign (@oykloom/events/ad-auction)
 
-const QUALITY = Object.freeze({ min: 0.7, max: 1.3, windowDays: 14, priorImpressions: 200, defaultCtr: 0.02 });
+const WINDOW_DAYS = 30;
+const SPOTS = 2; // on a results page; the longer rows have more
+
+const plus = (a, b, part = 1) => ({ views: a.views + b.views * part, clicks: a.clicks + b.clicks * part, orders: a.orders + b.orders * part });
+const NONE = Object.freeze({ views: 0, clicks: 0, orders: 0 });
 
 /**
- * Sets each campaign's quality_score from its click rate over the last 14
- * days compared with the marketplace average. Smoothed towards the average,
- * so a new campaign starts at 1 and a few lucky clicks don't swing it. Only
- * changed scores are written, so the buyer catalog copy isn't flooded.
+ * How often buyers open an ad and order then, on the whole marketplace. While few ads run, one big campaign would be its own
+ * average; so the numbers count only beside a good deal of the usual ones.
  */
-export async function refreshQualityScores() {
-    const { fromKey, toKey } = dayRange(QUALITY.windowDays);
+const USUAL_WEIGHT = { views: 20_000, clicks: 2000 };
+const usualRates = ({ views, clicks, orders }) => ({
+    taps: (clicks + PRODUCT_TAPS.usual * USUAL_WEIGHT.views) / (views + USUAL_WEIGHT.views),
+    orders: (orders + PRODUCT_ORDERS.usual * USUAL_WEIGHT.clicks) / (clicks + USUAL_WEIGHT.clicks),
+});
+/** The last ones worked out, for a question about one seller (orders of all sellers are only added up by refreshAds). */
+const keptRates = () => mongoose.connection.db.collection('ad_usual_rates');
+
+/** Views, clicks and orders of the last 30 days, of all or of these sellers → { rows: Map(campaign id → { seller, …numbers }), usual }. */
+async function results(sellerIds = null) {
+    const range = dayRange(WINDOW_DAYS);
     const rows = await AdDailyStat.aggregate([
-        { $match: { date: { $gte: fromKey, $lte: toKey } } },
-        { $group: { _id: '$campaign_id', impressions: { $sum: '$impressions' }, clicks: { $sum: '$clicks' } } },
+        { $match: { date: { $gte: range.fromKey, $lte: range.toKey } } },
+        { $group: { _id: '$campaign_id', seller: { $first: '$seller_id' }, views: { $sum: '$impressions' }, clicks: { $sum: '$clicks' } } },
     ]);
-    const total = rows.reduce((t, r) => ({ views: t.views + r.impressions, clicks: t.clicks + r.clicks }), { views: 0, clicks: 0 });
-    const avgCtr = total.views >= 500 && total.clicks > 0 ? total.clicks / total.views : QUALITY.defaultCtr;
-    const stats = new Map(rows.map((r) => [String(r._id), r]));
-    const campaigns = await AdCampaign.find({ status: { $ne: 'ended' } }, { quality_score: 1 }).lean();
-    const ops = [];
-    for (const c of campaigns) {
-        const r = stats.get(String(c._id)) || { impressions: 0, clicks: 0 };
-        const ctr = (r.clicks + QUALITY.priorImpressions * avgCtr) / (r.impressions + QUALITY.priorImpressions);
-        const score = round2(Math.min(QUALITY.max, Math.max(QUALITY.min, ctr / avgCtr)));
-        if (Math.abs(score - (c.quality_score ?? 1)) >= 0.02) {
-            ops.push({ updateOne: { filter: { _id: c._id }, update: { $set: { quality_score: score } } } });
-        }
+    const wanted = sellerIds && new Set(sellerIds.map(String));
+    const of = new Map(rows.filter((r) => !wanted || wanted.has(String(r.seller))).map((r) => [String(r._id), { seller: String(r.seller), views: r.views, clicks: r.clicks, orders: 0 }]));
+    const sellers = [...new Set([...of.values()].filter((r) => r.clicks).map((r) => r.seller))];
+    for (let i = 0; i < sellers.length; i += 5) {
+        await Promise.all(sellers.slice(i, i + 5).map(async (id) => {
+            const { byCampaign } = await attributedOrders(oid(id), { from: range.from, to: range.to });
+            for (const [campaign, { orders }] of byCampaign) if (of.has(campaign)) of.get(campaign).orders = orders;
+        }));
     }
-    if (ops.length) await AdCampaign.bulkWrite(ops, { ordered: false });
-    return { campaigns: campaigns.length, updated: ops.length, avg_ctr: avgCtr };
+    if (sellerIds) return { rows: of, usual: (await keptRates().findOne({ _id: 'now' })) || usualRates(NONE) };
+    const usual = usualRates([...of.values()].reduce((t, r) => plus(t, r), NONE));
+    await keptRates().updateOne({ _id: 'now' }, { $set: usual }, { upsert: true });
+    return { rows: of, usual };
 }
 
-/** Refreshes ad quality every ADS_QUALITY_INTERVAL_MS (30 min) on one instance. */
-export const startAdsQualityJob = () => startTimer(mongoose.connection, 'seller-service:ads-quality', refreshQualityScores, {
-    firstMs: 20_000, everyMs: Number(process.env.ADS_QUALITY_INTERVAL_MS) || 30 * 60 * 1000,
+/**
+ * How well a campaign does: its own numbers, and by half those of the seller's other campaigns, so starting again doesn't
+ * wash a weak ad clean and a good name helps a new one. New: until buyers have seen this seller's ads NEW_UNTIL times.
+ */
+function qualityOf(campaignId, sellerId, { rows, usual }) {
+    const own = rows.get(String(campaignId)) || NONE;
+    const others = [...rows].filter(([id, r]) => r.seller === String(sellerId) && id !== String(campaignId)).reduce((t, [, r]) => plus(t, r), NONE);
+    const all = plus(own, others, 0.5);
+    const [taps, orders] = [belief(all.clicks, all.views, { ...PRODUCT_TAPS, usual: usual.taps }), belief(all.orders, all.clicks, { ...PRODUCT_ORDERS, usual: usual.orders })];
+    const { mean, spread } = combine([[taps, 1], [orders, 0.5]]);
+    return { taps: taps.mean, orders: orders.mean, clicks: own.clicks, views: own.views, quality_score: round2(mean), quality_spread: round2(spread), is_new: own.views + others.views < NEW_UNTIL };
+}
+
+const runningNow = (now = new Date()) => ({ status: 'active', start_date: { $lte: now }, $or: [{ end_date: null }, { end_date: { $gt: now } }], budget_exhausted_on: { $ne: istDate(now) } });
+
+/** The running campaigns of other sellers that compete for the same buyers: those in the products' categories, else any → { basis, categoryIds, campaigns }. */
+export async function rivalsOf(sellerId, productIds) {
+    const own = productIds.length ? await Product.find({ product_id: { $in: productIds } }, { category_id: 1 }).lean() : [];
+    const categoryIds = [...new Set(own.map((p) => String(p.category_id || '')).filter((x) => mongoose.isValidObjectId(x)))];
+    const running = await AdCampaign.find({ seller_id: { $ne: sellerId }, ...runningNow() }, { seller_id: 1, product_ids: 1, cpc_bid: 1, auto_bid: 1, quality_score: 1, quality_spread: 1, is_new: 1 }).lean();
+    if (running.length && categoryIds.length) {
+        const set = new Set((await Product.find({ product_id: { $in: running.flatMap((c) => c.product_ids) }, category_id: { $in: categoryIds } }, { product_id: 1 }).lean()).map((p) => p.product_id));
+        const campaigns = running.filter((c) => c.product_ids.some((p) => set.has(p)));
+        if (campaigns.length) return { basis: 'category', categoryIds, campaigns };
+    }
+    return { basis: running.length ? 'marketplace' : 'default', categoryIds, campaigns: running };
+}
+
+/** The usual bid of these rivals; without any, a price to start with. Automatic bids follow the others, so they don't count. */
+export const usualBid = (campaigns) => round2(Math.min(ADS_LIMITS.maxCpc, typicalPrice(campaigns.filter((c) => !c.auto_bid).map((c) => c.cpc_bid), adsLimits().minCpc)));
+
+/** What a campaign that bids by itself bids now. */
+export async function bidFor({ _id = null, seller_id: sellerId, product_ids: productIds, daily_budget: daily }, now = new Date()) {
+    const { campaigns } = await rivalsOf(sellerId, productIds);
+    const spent = _id ? await spentOn(_id, istDate(now)) : 0;
+    return Math.min(ADS_LIMITS.maxCpc, autoBid({ typical: usualBid(campaigns), lowest: adsLimits().minCpc, daily, dayShare: dayShare(now), spentShare: spent / daily }));
+}
+
+/**
+ * How often an ad of this seller would be among the first two sponsored products at each price, against these rivals:
+ * [{ price, chance, pays }]. campaign: a running one; without it, one the seller is about to start.
+ */
+export function oddsOf(sellerId, quality, rivals, prices) {
+    const lowest = adsLimits().minCpc;
+    const me = productBid({ seller_id: sellerId, cpc_bid: prices[0], ...quality }, { id: String(sellerId), lowest });
+    return chances(me, rivals.map((c) => productBid(c, { lowest })), { places: SPOTS, prices });
+}
+/** This price and a few higher ones. */
+export const ladder = (from) => [...new Set([from, ...[1.25, 1.5, 2].map((k) => Math.ceil(from * k * 2) / 2)])].filter((p) => p <= ADS_LIMITS.maxCpc);
+/** What a new campaign of this seller starts with. */
+export const newQuality = async (sellerId) => qualityOf('new', sellerId, await results([sellerId]));
+
+/** What helps this campaign most: at most two sentences, the most useful first. */
+function tips(c, q, { chance, higher, rest }) {
+    const out = [];
+    if (c.cpc_bid < adsLimits().minCpc) return [`Bids now start at ₹${adsLimits().minCpc}. Raise yours, or the ad doesn’t show.`];
+    if (rest) out.push('Today’s budget is used up. A higher daily budget keeps your ad on until the evening.');
+    if (q.is_new) out.push('Buyers don’t know your ads yet: you get extra chances now, so they can show what they think of them.');
+    else {
+        if (q.views >= 300 && q.taps < 0.8) out.push('Fewer buyers open your ad than others. A clearer first photo or a better title helps more than a higher bid.');
+        if (q.clicks >= 40 && q.orders < 0.8) out.push('Buyers open your ad but order less than usual. Look at the price, the photos and the reviews of the product.');
+        if (q.taps >= 1.2 && q.orders >= 0.8) out.push('Buyers like your ad: it wins its place for less than others pay.');
+    }
+    if (chance < 0.4 && higher) out.push('Others bid more right now. A higher bid shows your ad more often.');
+    return out.slice(0, 2);
+}
+
+/** Where a running campaign stands: { chance (0–1 of the pages), pays, rivals, is_new, more: [{ price, chance }], tips }; null when it doesn't run. */
+export async function standingOf(c) {
+    if (!['active', 'budget_reached'].includes(effectiveStatus(c))) return null;
+    const [{ campaigns }, all] = await Promise.all([rivalsOf(c.seller_id, c.product_ids), results([c.seller_id])]);
+    const q = qualityOf(c._id, c.seller_id, all);
+    const low = c.cpc_bid < adsLimits().minCpc;
+    const [now, ...more] = low ? [{ chance: 0, pays: null }] : oddsOf(c.seller_id, q, campaigns, c.auto_bid ? [c.cpc_bid] : ladder(c.cpc_bid));
+    return { chance: now.chance, pays: now.pays, rivals: campaigns.length, is_new: q.is_new, more: more.map(({ price, chance }) => ({ price, chance })), tips: tips(c, q, { chance: now.chance, higher: !c.auto_bid, rest: effectiveStatus(c) === 'budget_reached' }) };
+}
+
+/**
+ * Brings every campaign up to date for the auction: how well it does, and the bid of those that bid by themselves. Only what
+ * changed is written, so the buyers' copy of the catalogue isn't flooded.
+ */
+export async function refreshAds(now = new Date()) {
+    const campaigns = await AdCampaign.find({ status: { $ne: 'ended' } }).lean();
+    if (!campaigns.length) return { campaigns: 0, updated: 0 };
+    const all = await results();
+    const ops = [];
+    for (const c of campaigns) {
+        const { quality_score, quality_spread, is_new } = qualityOf(c._id, c.seller_id, all);
+        const set = {};
+        if (Math.abs(quality_score - (c.quality_score ?? 1)) >= 0.02) set.quality_score = quality_score;
+        if (Math.abs(quality_spread - (c.quality_spread ?? 0)) >= 0.02) set.quality_spread = quality_spread;
+        if (is_new !== c.is_new) set.is_new = is_new;
+        if (c.auto_bid && effectiveStatus(c, now) === 'active') {
+            const bid = await bidFor(c, now);
+            if (Math.abs(bid - c.cpc_bid) >= 0.1) set.cpc_bid = bid;
+        }
+        if (Object.keys(set).length) ops.push({ updateOne: { filter: { _id: c._id, ...(set.cpc_bid ? { auto_bid: true } : {}) }, update: { $set: set } } });
+    }
+    if (ops.length) await AdCampaign.bulkWrite(ops, { ordered: false });
+    return { campaigns: campaigns.length, updated: ops.length };
+}
+
+/** Every ADS_REFRESH_MS (10 min) on one instance. */
+export const startAdsJob = () => startTimer(mongoose.connection, 'seller-service:ads-quality', refreshAds, {
+    firstMs: 20_000, everyMs: Number(process.env.ADS_REFRESH_MS) || 10 * 60 * 1000,
 });
 
 // ───────────────────────────── reporting

@@ -4,6 +4,7 @@ import Order from '../../models/orders/order.js';
 import OrderProduct from '../../models/orders/orderProduct.js';
 import SellerPayment from '../../models/earn/sellerPayment.js';
 import SellerPaymentSummary from '../../models/earn/sellerPaymentSummary.js';
+import QuickSale from '../../models/earn/quickSale.js';
 import AdClick from '../../models/ads/adClick.js';
 import SellerCharge from '../../models/earn/sellerCharge.js';
 import User from '../../models/users/user.js';
@@ -37,6 +38,11 @@ const splitOf = (row, intra) => {
     return { cgst: 0, sgst: 0, igst: gst, gst };
 };
 
+/** When a Quick Order the shop packed may be paid: as a same-day order, and not before the time for tickets is over. */
+export const quickDueAt = (s, policy = getPolicy()) => (s.state !== 'delivered' || !s.delivered_at ? null
+    : new Date(Math.max(new Date(s.delivered_at).getTime() + payoutHoldDaysFor('same_day', policy) * 86400e3, new Date(s.tickets_until || 0).getTime())));
+const quickToPay = { state: 'delivered', payment_id: null, net: { $gt: 0 } };
+
 /** When a delivered order may be paid: hold days after delivery (older orders: their last update). */
 const deliveredAt = (order) => new Date(order.delivered_at || order.updatedAt || order.createdAt);
 
@@ -50,6 +56,8 @@ const deliveredAt = (order) => new Date(order.delivered_at || order.updatedAt ||
  *     the seller); the delivery fee stays, and the return pickup fee applies
  *     (none when nothing was collected). Only what came back counts: the units
  *     or lines the buyer kept are paid like any sale;
+ *   - a Quick Order the shop packed (QuickSale) is paid less its commission and
+ *     GST, unless a ticket about it is still open;
  *   - late-dispatch and cancellation charges not billed yet are deducted,
  *     oldest first, as far as this payout covers them (like ads);
  *   - charged sponsored-listing clicks not billed yet are deducted as ads_cost,
@@ -169,6 +177,19 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
             }
         }
 
+        const quick = (await QuickSale.find({ seller_id: sid, ...quickToPay, ticket_open: { $ne: true } }).sort({ delivered_at: 1 }).lean())
+            .filter((s) => quickDueAt(s, policy).getTime() <= now);
+        for (const s of quick) {
+            const f = { commission: money(s.commission), platform_fee: 0, delivery_fee: 0, gst: money(s.gst), fees: round2(money(s.commission) + money(s.gst)) };
+            orderAmount += money(s.amount);
+            grossSales += money(s.amount);
+            netTaxableSales += money(s.amount); // the GST inside a shop's shelf prices isn't known
+            for (const k of Object.keys(feeTotals)) feeTotals[k] = round2(feeTotals[k] + f[k]);
+            gstParts.push(splitOf(f, place.intra));
+            sales += 1;
+            entries.push({ quick_order: s.order_number, amount: money(s.amount), fees: f, net: money(s.net), status: 'delivered', delivery_date: s.delivered_at, is_return: false });
+        }
+
         if (!entries.length) return { created: false, data: EMPTY };
 
         // The return pickup fee is an Oykloom service: GST on it too.
@@ -244,6 +265,13 @@ export async function calculatePayout(sellerId, { runKey = null } = {}) {
                         billedCharges.length ? `${billedCharges.length} late or cancellation charge${billedCharges.length === 1 ? '' : 's'}` : null,
                     ].filter(Boolean).join(' · ') || undefined,
                 }], { session });
+                if (quick.length) {
+                    // v: a message about it that came meanwhile changed its amount
+                    for (const s of quick) {
+                        const r = await QuickSale.updateOne({ _id: s._id, v: s.v, payment_id: null }, { $set: { payment_id: payment._id } }, { session });
+                        if (r.modifiedCount !== 1) throw new Error('A Quick Order changed meanwhile; try again');
+                    }
+                }
                 if (billed.length) {
                     const r = await AdClick.updateMany(
                         { _id: { $in: billed }, billed_payment_id: null },
@@ -317,9 +345,10 @@ export function payoutRunKey(now = Date.now()) {
     return `day-${ist.toISOString().slice(0, 10)}`;
 }
 
-/** One automatic run: every seller with delivered, shipped or returned orders. */
+/** One automatic run: every seller with delivered, shipped or returned orders, or Quick Orders. */
 export async function runPayouts(runKey) {
-    const sellers = await Order.distinct('seller_id', { status: { $in: [...PAYABLE, ...RETURNED] } });
+    const found = await Promise.all([Order.distinct('seller_id', { status: { $in: [...PAYABLE, ...RETURNED] } }), QuickSale.distinct('seller_id', quickToPay)]);
+    const sellers = [...new Set(found.flat().filter(Boolean).map(String))];
     const result = { sellers: sellers.length, created: 0, busy: 0, held: 0, failed: 0, net: 0 };
     for (const sid of sellers) {
         if (!sid) continue;
