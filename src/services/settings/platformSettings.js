@@ -7,6 +7,7 @@ import {
     getPolicy,
     policyOverrides,
     policyValues,
+    quickClash,
     validatePolicyInput,
     settingsSecretReady,
     sealSettings,
@@ -128,6 +129,8 @@ export async function saveFeeSettings(input = {}, staffId = null) {
     // Fields not sent keep what was saved before.
     const doc = await collection().findOne({ _id: 'fees' });
     const values = { ...(doc?.values || {}), ...changed };
+    const clash = quickClash(values, changed);
+    if (clash) throw new SettingsError(400, Object.values(clash)[0], clash);
     const version = Date.now();
     await syncer().save('fees', values, version);
     await collection().updateOne({ _id: 'fees' }, { $set: { updated_by: staffId ? String(staffId) : null } });
