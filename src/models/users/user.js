@@ -76,4 +76,8 @@ userSchema.pre('save', async function (next) {
 });
 
 userSchema.index({ 'google.sub': 1 }, { unique: true, sparse: true });
+// Whose shop is it (services/shops/ownShops.js)?
+userSchema.index({ email: 1 });
+userSchema.index({ 'google.email': 1 });
+userSchema.index({ updatedAt: 1 });
 export default mongoose.model('User', userSchema);

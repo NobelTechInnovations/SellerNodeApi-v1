@@ -6,6 +6,7 @@
  */
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -564,6 +565,62 @@ test('settings: the key is sealed and never shown', async () => {
     await ai.saveAiSettings({ provider: 'nvidia', model: 'moonshotai/kimi-k3.1-pro', photo_model: 'google/gemma-3-12b-it' });
     const setup = await ai.aiSetup();
     assert.deepEqual([setup.model, setup.photoModel], ['moonshotai/kimi-k3.1-pro', 'google/gemma-3-12b-it']);
+});
+
+test('settings: photos may be read by another company, with a key of its own', async () => {
+    const NV = 'nvapi-test-key-not-real-000000000000';
+    const GO = 'AQ.test-key-not-real-0000000000009999';
+    await ai.saveAiSettings({ provider: 'nvidia', key: NV });
+    await assert.rejects(ai.saveAiSettings({ provider: 'nvidia', photo_provider: 'google' }), /Paste the key for Google/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'nvidia', photo_provider: 'google', photo_key: NV }), /NVIDIA key/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'nvidia', key: GO }), /Google key/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'nvidia', photo_provider: 'other' }), /Choose/);
+
+    const view = await ai.saveAiSettings({ provider: 'nvidia', photo_provider: 'google', photo_key: GO });
+    assert.deepEqual([view.photo_provider, view.photo_model, view.photo_has_key, view.photo_key_works, view.photo_key_end], ['google', 'gemini-3.6-flash', true, true, '•••• 9999']);
+    assert.ok(!JSON.stringify([view, await AiSetting.findById('ai').lean()]).includes(GO), 'sealed, and never shown');
+    let setup = await ai.aiSetup();
+    assert.deepEqual([setup.provider, setup.photoModel, setup.photos.provider, setup.photos.photoModel, setup.photos.key], ['nvidia', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'google', 'gemini-3.6-flash', GO], 'NVIDIA still stands in');
+
+    await ai.saveAiSettings({ provider: 'nvidia', photo_provider: 'google', photo_model: 'gemini-3.5-flash-lite' });
+    setup = await ai.aiSetup();
+    assert.deepEqual([setup.photos.photoModel, setup.photos.key], ['gemini-3.5-flash-lite', GO], 'an empty box keeps the saved key');
+
+    const back = await ai.saveAiSettings({ provider: 'nvidia', photo_provider: '' });
+    assert.deepEqual([back.photo_provider, back.photo_has_key], ['', false], 'a key that is not used any more is not kept');
+    assert.equal((await ai.aiSetup()).photos, undefined);
+    const one = await ai.saveAiSettings({ provider: 'google', photo_provider: 'google', key: GO });
+    assert.deepEqual([one.provider, one.photo_provider], ['google', ''], 'the same company needs no second key');
+});
+
+test('settings: Google also takes a service account, as a file or in one line of letters', async () => {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    const file = JSON.stringify({ type: 'service_account', project_id: 'try-on', client_email: 'ai@try-on.test', private_key: privateKey, client_id: '1' }, null, 2);
+    for (const key of [file, Buffer.from(file).toString('base64')]) {
+        const view = await ai.saveAiSettings({ provider: 'google', key });
+        assert.equal(view.key_end, 'project try-on');
+        assert.deepEqual(JSON.parse((await ai.aiSetup()).key), { project_id: 'try-on', client_email: 'ai@try-on.test', private_key: privateKey });
+    }
+    await assert.rejects(ai.saveAiSettings({ provider: 'google', key: '{"project_id":"x"}' }), /service account/);
+    await assert.rejects(ai.saveAiSettings({ provider: 'google', key: file.replace(/MII\w{8}/, 'MIIbroken00') }), /service account/);
+});
+
+test('the key test asks the company for photos too, and says what Google answered', async () => {
+    await ai.saveAiSettings({ provider: 'nvidia', model: 'any/words', key: 'nvapi-test-key-not-real-000000000000', photo_provider: 'google', photo_key: 'AQ.test-key-not-real-0000000000001111' });
+    let look = () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"answer":"red"}' }] }, finishReason: 'STOP' }] }));
+    globalThis.fetch = async (url) => (url.includes('nvidia') ? new Response(JSON.stringify({ choices: [{ message: { content: '{"answer":true}' }, finish_reason: 'stop' }] }), { headers: { 'content-type': 'application/json' } }) : look());
+    const run = async () => {
+        let sent;
+        const res = { status() { return this; }, json(body) { sent = body; return this; } };
+        await testAiSettings({}, res);
+        return sent.data;
+    };
+    let out = await run();
+    assert.deepEqual([out.words.model, out.words.ok, out.photos.model, out.photos.ok], ['any/words', true, 'gemini-3.6-flash', true]);
+    look = () => new Response(JSON.stringify({ error: { message: 'Billing is not on for this project' } }), { status: 403 });
+    out = await run();
+    assert.deepEqual([out.words.ok, out.photos.ok], [true, false]);
+    assert.match(out.photos.error, /Google doesn’t accept this key[^]*Billing/);
 });
 
 test('the key test asks the model for words and the model for photos', async () => {

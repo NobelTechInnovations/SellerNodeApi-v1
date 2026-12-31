@@ -1,6 +1,7 @@
 // customer.upserted (buyer-service) → the staff view of buyers (buyer_accounts).
 import mongoose from 'mongoose';
 import BuyerAccount from '../models/customers/buyerAccount.js';
+import { matchBuyers } from '../services/shops/ownShops.js';
 
 export async function storeBuyerAccount(event) {
     const d = event.data || {};
@@ -17,7 +18,7 @@ export async function storeBuyerAccount(event) {
     const set = {
         phone: d.phone || null,
         name: d.name || null,
-        email: d.email || null,
+        email: d.email ? String(d.email).trim().toLowerCase() : null, // sellers' emails are written so too (ownShops.js)
         account_status: status,
         account_level: d.account_level || 'free',
         created_at: d.created_at ? new Date(d.created_at) : null,
@@ -29,6 +30,7 @@ export async function storeBuyerAccount(event) {
         : { _id: d.customer_id };
     await BuyerAccount.updateOne(filter, { $set: set }, { upsert: !existing });
     if (set.account_status === DELETED) await forgetBuyer(String(d.customer_id));
+    await matchBuyers([{ _id: d.customer_id, phone: set.phone, email: set.email }]);
 }
 
 export const DELETED = 'deleted'; // the buyer deleted their account in the app or on the website

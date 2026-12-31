@@ -25,6 +25,7 @@ import { startListingReview } from './src/services/catalog/listingReview.js';
 import { startLetterSizes } from './src/services/catalog/letterSizes.js';
 import { startSellerReview } from './src/services/sellers/sellerReview.js';
 import { markSmallShops } from './src/services/shops/shopOnboarding.js';
+import { startOwnShops } from './src/services/shops/ownShops.js';
 import { startSettings } from './src/services/settings/platformSettings.js';
 import { startStaffNews } from './src/services/admin/staffNews.js';
 import { startAdsJob } from './src/services/ads/adsService.js';
@@ -61,6 +62,7 @@ const timers = [
     startPartnerWebhooks(), // partner apps hear about their orders (PARTNER_WEBHOOKS=off to stop)
     startSellerReview(), // new sellers are checked and approved automatically (SELLER_REVIEW=off to stop)
     startListingReview(), // listings in review are checked automatically (LISTING_REVIEW=off to stop)
+    startOwnShops(), // which buyers run a shop: they can't buy from it themselves
     startAdsJob(), // what the auction knows about each ad, and the bids of those that bid by themselves
 ];
 const markShops = () => markSmallShops().then((n) => { if (n) console.log(`[shops] ${n} marked as small shops`); }).catch((err) => console.warn(`[shops] small shops not marked: ${err.message}`));

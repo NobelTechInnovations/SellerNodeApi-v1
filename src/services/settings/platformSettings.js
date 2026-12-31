@@ -432,14 +432,18 @@ async function storeSealed(sealed, metaPatch) {
 }
 
 /**
- * Sends the AI provider, model and key (Settings ▸ AI) to the other services, sealed with the
+ * Sends the AI companies, models and keys (Settings ▸ AI) to the other services, sealed with the
  * other keys as section "ai": the café service reads menu photos with it and every service's
  * support chat answers with it. Not a Keys page section; null removes it.
  */
 export async function shareAiKey(setup) {
     if (!settingsSecretReady()) return false;
     const { sealed } = await sealedNow();
-    const want = setup ? { provider: setup.provider, model: setup.model, photo_model: setup.photoModel, key: setup.key } : null;
+    const eyes = setup?.photos;
+    const want = setup ? {
+        provider: setup.provider, model: setup.model, photo_model: setup.photoModel, key: setup.key,
+        ...(eyes ? { photos: { provider: eyes.provider, model: eyes.photoModel, key: eyes.key } } : {}),
+    } : null;
     const have = sealed.ai ? openSettings(sealed.ai) : null;
     if (JSON.stringify(want) === JSON.stringify(have)) return false;
     const next = { ...sealed };
