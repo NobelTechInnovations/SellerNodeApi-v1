@@ -25,6 +25,7 @@ const buyerAccountSchema = new mongoose.Schema({
 }, { timestamps: true, collection: 'buyer_accounts' });
 
 buyerAccountSchema.index({ phone: 1 });
+buyerAccountSchema.index({ email: 1 }); // services/shops/ownShops.js
 buyerAccountSchema.index({ created_at: -1 });
 buyerAccountSchema.index({ account_status: 1, created_at: -1 });
 

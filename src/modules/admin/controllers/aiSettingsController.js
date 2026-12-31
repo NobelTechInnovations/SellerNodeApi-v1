@@ -3,8 +3,8 @@ import { trialPhoto } from '../../../services/catalog/mainImage.js';
 import { sendSuccess, sendError } from '../../../utils/responseHandler.js';
 import { shareAiKey } from '../../../services/settings/platformSettings.js';
 
-// Settings ▸ AI in the admin panel: the company, models and key behind everything the AI does on
-// Oykloom. The key is write-only: only its last 4 characters are returned.
+// Settings ▸ AI in the admin panel: the companies, models and keys behind everything the AI does on
+// Oykloom. A key is write-only: only its last 4 characters are returned.
 
 /** GET /v1/admin/settings/ai */
 export const getAiSettings = async (req, res) => {
@@ -16,7 +16,7 @@ export const getAiSettings = async (req, res) => {
     }
 };
 
-/** PUT /v1/admin/settings/ai { provider, model, photo_model, key?, clear_key?, review_enabled, fill_enabled } */
+/** PUT /v1/admin/settings/ai { provider, model, photo_provider?, photo_model, key?, photo_key?, clear_key?, review_enabled, fill_enabled } */
 export const putAiSettings = async (req, res) => {
     try {
         const settings = await saveAiSettings(req.body || {}, req.admin?._id);
@@ -42,23 +42,24 @@ const one = (type) => ({ type: 'object', additionalProperties: false, required: 
 
 /**
  * POST /v1/admin/settings/ai/test: one small question to the model for words and one to the model for photos.
- * Is one of them refused, the company's other models are tried: works = the ones this key may use.
+ * (of another company, when photos have one). Is one refused, the company's other models are tried: works = the ones this key may use.
  */
 export const testAiSettings = async (req, res) => {
     const setup = await aiSetup().catch(() => null);
     if (!setup) return sendError(res, 'Save a key first.', null, 400);
     const photo = await trialPhoto().catch(() => null);
+    const eyes = setup.photos || setup;
     const jobs = {
-        words: { model: setup.model, question: { prompt: 'Answer with {"answer": true}.', schema: one('boolean') }, right: (a) => a === true },
-        photos: photo && { model: setup.photoModel, question: { prompt: 'Which colour is the big square in the middle of this photo? Answer with {"answer": "<one English word>"}.', images: [photo], schema: one('string') }, right: (a) => /red/i.test(a) },
+        words: { of: setup, model: setup.model, question: { prompt: 'Answer with {"answer": true}.', schema: one('boolean') }, right: (a) => a === true },
+        photos: photo && { of: eyes, model: eyes.photoModel, question: { prompt: 'Which colour is the big square in the middle of this photo? Answer with {"answer": "<one English word>"}.', images: [photo], schema: one('string') }, right: (a) => /red/i.test(a) },
     };
-    const ask = async ({ question, right }, model, timeoutMs) => {
+    const ask = async ({ of, question, right }, model, timeoutMs) => {
         const started = Date.now();
         try {
-            const { answer } = await completeJson({ system: 'You answer with JSON only.', effort: 'low', maxTokens: 2000, timeoutMs, onlyThis: true, setup: { ...setup, model, photoModel: model }, ...question });
+            const { answer } = await completeJson({ system: 'You answer with JSON only.', effort: 'low', maxTokens: 2000, timeoutMs, onlyThis: true, setup: { ...of, model, photoModel: model }, ...question });
             return right(answer) ? { model, ok: true, ms: Date.now() - started } : { model, ok: false, error: 'It answered, but not as expected. Try another model.' };
         } catch (err) {
-            return err.code === 'key_rejected' ? { model, ok: false, bad_key: true, error: 'The provider did not accept this key.' } : { model, ok: false, error: err.message };
+            return err.code === 'key_rejected' ? { model, ok: false, bad_key: true, error: of.provider === 'google' ? err.message : 'The provider did not accept this key.' } : { model, ok: false, error: err.message };
         }
     };
     const check = async (name) => {
@@ -66,7 +67,7 @@ export const testAiSettings = async (req, res) => {
         if (!job) return null;
         const { bad_key: badKey, ...chosen } = await ask(job, job.model, 30 * 1000);
         if (chosen.ok || badKey) return chosen;
-        const others = modelsToTry(setup.provider, name).filter((model) => model !== job.model);
+        const others = modelsToTry(job.of.provider, name).filter((model) => model !== job.model);
         const tried = await Promise.all(others.map((model) => ask(job, model, 20 * 1000)));
         return { ...chosen, works: tried.filter((t) => t.ok).map((t) => t.model) };
     };
